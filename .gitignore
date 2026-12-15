@@ -1,0 +1,35 @@
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+.ssh/
+secrets/
+credentials*.json
+
+# Local data and business documents
+/runtime/
+/data/
+/uploads/
+/documents/
+/backups/
+*.sqlite
+*.sqlite3
+*.db
+*.dump
+*.sql.gz
+*.xlsx
+*.xls
+*.csv
+*.pdf
+*.log
+
+# Local tooling and builds
+.DS_Store
+node_modules/
+.venv/
+__pycache__/
+dist/

@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>海运头程可视化平台 · 磐德出海</title>
+<link rel="stylesheet" href="assets/app.css">
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar" id="sidebar">
+    <div class="brand">
+      <div class="brand-mark">磐</div>
+      <div class="brand-text">
+        <b>海运头程</b>
+        <span>费用 · 在途 · 付款</span>
+      </div>
+    </div>
+    <nav class="nav" id="nav"></nav>
+    <div class="side-foot">
+      <div class="side-foot-row"><i class="dot"></i><span id="footVer">数据版本 —</span></div>
+      <div class="side-foot-row muted" id="footStat">—</div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <div class="crumb">
+        <span id="crumbMain">总览驾驶舱</span>
+        <span class="sep">/</span>
+        <span class="muted" id="crumbSub">全量口径</span>
+      </div>
+      <div class="top-actions">
+        <span class="pill pill-quiet" title="整理阶段未修改任何金额，人民币仍为人民币、美元仍为美元">原币未改</span>
+        <span class="pill pill-quiet" title="展示USD＝原币÷账单月汇率，仅用于横向比较">展示USD＝派生</span>
+        <button class="btn btn-ghost" id="btnGlossary">口径说明</button>
+      </div>
+    </header>
+    <div class="view" id="view"></div>
+  </main>
+</div>
+
+<div class="scrim" id="scrim"></div>
+<aside class="drawer" id="drawer" aria-hidden="true"></aside>
+<div class="modal-wrap" id="modalWrap" aria-hidden="true"><div class="modal" id="modal"></div></div>
+
+<script src="assets/echarts.min.js"></script>
+<script src="assets/data.js"></script>
+<script src="assets/app.js"></script>
+</body>
+</html>

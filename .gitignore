@@ -16,6 +16,8 @@ credentials*.json
 /uploads/
 /documents/
 /backups/
+/web/assets/data.js
+/tests/acceptance.json
 *.sqlite
 *.sqlite3
 *.db

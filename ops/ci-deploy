@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+server=${PANGU_DEPLOY_HOST:-198.84.104.201}
+commit=$(git rev-parse HEAD)
+
+# 1) 前端脚本语法检查
+for script in web/assets/*.js; do
+    node --check "$script"
+done
+
+# 2) 有数据文件时跑本地验收（数据不入仓库）
+if [[ -f web/assets/data.js ]]; then
+    (cd tests && node test.js)
+else
+    printf '%s\n' 'Skip tests: web/assets/data.js not present' >&2
+fi
+
+# 3) 推送 main 到部署远端（推送后服务器自动同步）
+git push "ssh://shipping-git@$server/pangu-shipping.git" "$commit:refs/heads/main"
+
+# 4) 核对服务器同步到的提交（同步不是即时的，轮询等待）
+deployed=""
+for attempt in $(seq 1 120); do
+    deployed=$(ssh -o BatchMode=yes -o StrictHostKeyChecking=yes "shipping-git@$server" pangu-shipping-status || true)
+    if [[ "$deployed" == "$commit" ]]; then
+        printf 'Verified deployment %s\n' "$deployed"
+        exit 0
+    fi
+    sleep 10
+done
+
+printf 'Expected %s, deployed %s\n' "$commit" "$deployed" >&2
+exit 1

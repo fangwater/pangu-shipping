@@ -4,7 +4,6 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -34,8 +33,6 @@ type shipment struct {
 }
 
 var markup = regexp.MustCompile(`(?i)<[a-z!/][^>]*>`)
-var assignment = regexp.MustCompile(`^window\s*\.\s*HEADWAY\s*=\s*`)
-var leadingComment = regexp.MustCompile(`(?s)^(/\*.*?\*/|//[^\n]*\n)\s*`)
 
 func objects(items []json.RawMessage) bool {
 	for _, v := range items {
@@ -62,13 +59,7 @@ func checkText(b []byte) error {
 	}
 }
 
-func dataset(raw []byte) ([]byte, error) {
-	b := bytes.TrimSpace(bytes.TrimPrefix(raw, []byte{0xef, 0xbb, 0xbf}))
-	for leadingComment.Match(b) {
-		b = leadingComment.ReplaceAll(b, nil)
-	}
-	b = assignment.ReplaceAll(b, nil)
-	b = bytes.TrimSpace(bytes.TrimSuffix(b, []byte(";")))
+func dataset(b []byte) ([]byte, error) {
 	var d struct {
 		Today                                             string
 		Meta                                              map[string]json.RawMessage
@@ -77,7 +68,7 @@ func dataset(raw []byte) ([]byte, error) {
 		Issues, Tracking, Payments, Cartage, Contract, Fx []json.RawMessage
 	}
 	if !utf8.Valid(b) || json.Unmarshal(b, &d) != nil {
-		return nil, badInput("文件格式无效，仅支持 HEADWAY 数据或 JSON 对象")
+		return nil, badInput("截面必须为 UTF-8 JSON 对象")
 	}
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(b, &fields) != nil {
@@ -156,8 +147,19 @@ func validFile(name string, b []byte) bool {
 	return false
 }
 
-func (s *server) upload(ctx context.Context, c change, sh shipment, name, label string, b []byte) error {
-	if len(name) > 255 || strings.ContainsAny(name, "/\\\x00\r\n") || len(label) > 96 || !validFile(name, b) {
+func (c change) shipment(ctx context.Context) (shipment, error) {
+	var entry shipment
+	var raw []byte
+	err := c.tx.QueryRowContext(ctx, `SELECT t FROM shipping_imports d,shipping_state st,
+   jsonb_array_elements(d.payload->'shipments') t WHERE d.id=st.current_import AND t->>'bl'=$1`, c.bl).Scan(&raw)
+	if err == nil {
+		err = json.Unmarshal(raw, &entry)
+	}
+	return entry, err
+}
+
+func validateFile(sh shipment, name, label string, b []byte) error {
+	if !utf8.ValidString(name) || !utf8.ValidString(label) || strings.ContainsRune(label, 0) || len(name) > 255 || strings.ContainsAny(name, "/\\\x00\r\n") || len(label) > 96 || !validFile(name, b) {
 		return badInput("文件名、格式或文件头无效")
 	}
 	matched := false
@@ -170,7 +172,11 @@ func (s *server) upload(ctx context.Context, c change, sh shipment, name, label 
 	if !matched {
 		return badInput("文件名未包含本票柜号、提单号或托单号")
 	}
-	hash := fmt.Sprintf("%x", sha256.Sum256(b))
+	return nil
+}
+
+func (s *server) storeFile(ctx context.Context, c change, file *fileInfo, b []byte) error {
+	hash := file.SHA256
 	f, err := os.CreateTemp(s.dir, ".partial-")
 	if err != nil {
 		return err
@@ -189,12 +195,12 @@ func (s *server) upload(ctx context.Context, c change, sh shipment, name, label 
 	if err = os.Rename(f.Name(), filepath.Join(s.dir, hash)); err != nil {
 		return err
 	}
-	_, err = c.tx.ExecContext(ctx, "UPDATE shipping_files SET removed_at=now() WHERE bl=$1 AND name=$2 AND removed_at IS NULL", c.bl, name)
+	_, err = c.tx.ExecContext(ctx, "UPDATE shipping_files SET removed_at=now() WHERE bl=$1 AND name=$2 AND removed_at IS NULL", c.bl, file.Name)
 	if err != nil {
 		return err
 	}
-	_, err = c.tx.ExecContext(ctx, "INSERT INTO shipping_files(bl,name,label,size,digest,actor) VALUES ($1,$2,$3,$4,$5,$6)", c.bl, name, label, len(b), hash, c.actor)
-	return err
+	return c.tx.QueryRowContext(ctx, `INSERT INTO shipping_files(bl,name,label,size,digest,actor,snapshot_id)
+ SELECT $1,$2,$3,$4,$5,$6,current_import FROM shipping_state RETURNING id,snapshot_id`, c.bl, file.Name, file.Label, len(b), hash, c.actor).Scan(&file.ID, &file.SnapshotID)
 }
 
 func (s *server) download(w http.ResponseWriter, r *http.Request) {

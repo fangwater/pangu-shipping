@@ -46,6 +46,8 @@ func verifyClient(header string, key ed25519.PublicKey, now int64) bool {
 
 func (s *server) apiRoutes() http.Handler {
 	m := http.NewServeMux()
+	m.HandleFunc("POST /api/v1/files", s.uploadFile)
+	m.HandleFunc("GET /api/v1/files/{id}", s.fileStatus)
 	m.HandleFunc("POST /api/v1/snapshots/validate", s.importRequest)
 	m.HandleFunc("PUT /api/v1/snapshots/{date}", s.importRequest)
 	m.HandleFunc("GET /api/v1/snapshots/{date}", s.importStatus)

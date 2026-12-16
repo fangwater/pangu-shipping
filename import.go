@@ -7,11 +7,8 @@ import (
 	"fmt"
 	"io"
 	"mime"
-	"strings"
-
 	"net/http"
-
-	"strconv"
+	"unicode/utf8"
 )
 
 type importResult struct {
@@ -49,20 +46,17 @@ func (s *server) importStatus(w http.ResponseWriter, r *http.Request) {
 	output(w, json.RawMessage(b))
 }
 func (s *server) importRequest(w http.ResponseWriter, r *http.Request) {
-	api := strings.HasPrefix(r.URL.Path, "/api/v1/")
-	if api {
-		typ, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
-		if typ != "application/json" {
-			problem(w, 415, "仅支持 application/json")
-			return
-		}
+	typ, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || typ != "application/json" {
+		problem(w, 415, "仅支持 application/json")
+		return
 	}
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 50<<20))
 	if err != nil {
 		problem(w, 413, "文件读取失败或超过 50 MB")
 		return
 	}
-	if api && !json.Valid(raw) {
+	if !utf8.Valid(raw) || !json.Valid(raw) {
 		problem(w, 400, "请求体必须是 JSON 对象")
 		return
 	}
@@ -83,7 +77,7 @@ func (s *server) importRequest(w http.ResponseWriter, r *http.Request) {
 	for _, entry := range doc.Shipments {
 		result.Fees += len(entry.Fees)
 	}
-	if api && r.Method == "PUT" && r.PathValue("date") != result.Date {
+	if r.Method == "PUT" && r.PathValue("date") != result.Date {
 		problem(w, 422, "路径日期与 today 不一致")
 		return
 	}
@@ -102,21 +96,11 @@ func (s *server) importRequest(w http.ResponseWriter, r *http.Request) {
 		problem(w, 500, "截面读写失败")
 		return
 	}
-	actor := r.Header.Get("X-Shipping-User")
-	if api {
-		actor = "WorkBuddy"
-	} else {
-		expected, e := strconv.ParseInt(r.Header.Get("X-Shipping-Version"), 10, 64)
-		if e != nil || result.Version != expected {
-			problem(w, 409, "数据已更新，请刷新后重试")
-			return
-		}
-	}
 	if result.Date < last {
 		problem(w, 409, "导入日期早于当前数据版本 "+last)
 		return
 	}
-	if api && r.Method == "PUT" && !same {
+	if r.Method == "PUT" && !same {
 		if result.Date == last {
 			if r.Header.Get("If-Match") == "" {
 				problem(w, 428, "同日修订必须提供 If-Match")
@@ -131,7 +115,7 @@ func (s *server) importRequest(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if (api && r.Method == "POST") || same {
+	if r.Method == "POST" || same {
 		result.Status = "validated"
 		if same {
 			result.Status = "unchanged"
@@ -141,7 +125,7 @@ func (s *server) importRequest(w http.ResponseWriter, r *http.Request) {
 		output(w, result)
 		return
 	}
-	c := change{tx, actor, ""}
+	c := change{tx, "WorkBuddy", ""}
 	if err = c.importData(ctx, data, result.SHA256, &result.ID); err != nil {
 		problem(w, 500, "截面读写失败")
 		return
@@ -153,7 +137,7 @@ func (s *server) importRequest(w http.ResponseWriter, r *http.Request) {
 	}
 	result.Status = "imported"
 	w.Header().Set("ETag", fmt.Sprintf(`"%d"`, result.ID))
-	if api && last != result.Date {
+	if last != result.Date {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.Header().Set("Location", result.Date)
 		w.WriteHeader(http.StatusCreated)

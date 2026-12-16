@@ -10,12 +10,8 @@ for script in web/assets/*.js; do
     node --check "$script"
 done
 
-# 2) 有数据文件时跑本地验收（数据不入仓库）
-if [[ -f web/assets/data.js ]]; then
-    (cd tests && node test.js)
-else
-    (cd tests && HEADWAY_DATA=fixture.js node test.js)
-fi
+# 2) 使用测试截面验收
+(cd tests && node test.js)
 
 # 3) 推送 main 到部署远端（推送后服务器自动同步）
 git push "ssh://shipping-git@$server/pangu-shipping.git" "$commit:refs/heads/main"

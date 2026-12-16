@@ -4,11 +4,11 @@
 
 本仓库公开，仅存放可公开的源码和文档。业务数据、合同、账单、访问密钥和运行配置保留在仓库之外。
 
-## WorkBuddy 航运截面 API
+## WorkBuddy 航运 REST API
 
 [OpenAPI 3.1](https://198.84.104.201/shipping/api/v1/openapi.json) · [仓库内的接口定义](openapi.json)
 
-数据调用使用 HTTPS。服务端登记 WorkBuddy 已有的 Ed25519 公钥。客户端在本机用对应的 OpenSSH 私钥签发 120 秒的 Bearer JWT。该凭证仅可校验、写入航运截面和读取摘要，不能读取台账正文或下载附件。密钥、令牌、私有数据不得提交或打印到日志。
+数据调用使用 HTTPS。服务端登记 WorkBuddy 已有的 Ed25519 公钥。客户端在本机用对应的 OpenSSH 私钥签发 120 秒的 Bearer JWT。该凭证可校验和写入截面、上传附件、查询截面摘要和附件元数据。不能读取台账正文或下载原件。密钥、令牌、私有数据不得提交或打印到日志。
 
 ### 客户端
 
@@ -17,16 +17,20 @@ Python 3.9+，依赖 cryptography。默认密钥路径为 ~/.ssh/pangu-purchase-
 ```sh
 python3 -m pip install cryptography
 python3 ops/snapshots.py status
-python3 ops/snapshots.py validate /path/to/private/data.js
-python3 ops/snapshots.py put /path/to/private/data.js
+python3 ops/snapshots.py validate /private/snapshot.json
+python3 ops/snapshots.py put /private/snapshot.json
+python3 ops/snapshots.py upload /private/BL001-发票.pdf --bl BL001 --snapshot-id 5 --label 货代发票
+python3 ops/snapshots.py file --id 12
 python3 ops/snapshots.py status
 ```
 
-客户端只解析 JSON 或 window.HEADWAY = {...} 包装，不执行导入脚本。传输正文为 UTF-8 JSON 对象，最大 50 MiB。仅输入私有工作区导出的完整截面，不提交单票增量。上传后核对 date、shipments、fees 和 id。接口保留未知字段，金额沿用原币。
+命令中的 5 为 PUT 回执的 `id`，12 为附件上传回执的 `id`。使用实际的提单号、文件路径和回执 ID。
+
+从私有工作区直接生成完整的 UTF-8 JSON 对象，扩展名为 `.json`，上限 50 MiB。不接受脚本、赋值语句、注释、BOM、尾随分号或单票增量。数据结构见 [Snapshot 和 Shipment](openapi.json)，[合成测试数据](tests/fixture.json) 仅供开发验收。未知字段原样保留，金额沿用原币。
 
 ### HTTP 契约
 
-基础地址为 `https://198.84.104.201/shipping/api/v1`。使用 `Authorization: Bearer <JWT>` 和 `Content-Type: application/json`。JWT 头为 EdDSA、JWT，载荷包含 iss=workbuddy、aud=pangu-shipping:snapshots、iat、exp，时间以 Unix 秒计。客户端实现见 [ops/snapshots.py](ops/snapshots.py)。
+基础地址为 `https://198.84.104.201/shipping/api/v1`。请求使用 `Authorization: Bearer <JWT>`。截面正文用 `application/json`，附件用 `multipart/form-data`。JWT 头为 EdDSA、JWT，载荷包含 iss=workbuddy、aud=pangu-shipping:snapshots、iat、exp，时间以 Unix 秒计。客户端实现见 [ops/snapshots.py](ops/snapshots.py)。
 
 | 方法 | 资源 | 结果 |
 |---|---|---|
@@ -34,12 +38,18 @@ python3 ops/snapshots.py status
 | PUT | /snapshots/{YYYY-MM-DD} | 全量写入，路径日期必须等于 today。新日期返回 201，同日修订或相同内容返回 200 |
 | GET | /snapshots/current | 最新截面摘要，空库返回 empty |
 | GET | /snapshots/{YYYY-MM-DD} | 指定日期的最新摘要及 ETag，缺失返回 404 |
+| POST | /files | 上传单个附件，首次保存返回 201，相同请求重试返回 200 |
+| GET | /files/{id} | 查询文件名、提单号、类型、字节数和 SHA-256 等元数据 |
 
-已导入截面不可变。同日修订时先查询当前 id，确认需要替换后执行 `python3 ops/snapshots.py put /path/to/private/data.js --if-match 5`，把 5 换成查询到的 id。HTTP 客户端传入对应的带双引号的 ETag。缺少前置条件返回 428，版本冲突返回 412，早于当前业务日期返回 409。重复提交相同 JSON 返回 unchanged。校验失败和写入失败均不会切换当前截面。变更或移除的提单撤销原复核，附件按提单号保留。截面不包含附件原件。
+已导入截面不可变。同日修订时先查询当前 id，确认需要替换后执行 `python3 ops/snapshots.py put /private/snapshot.json --if-match 5`，把 5 换成查询到的 id。HTTP 客户端传入对应的带双引号的 ETag。缺少前置条件返回 428，版本冲突返回 412，早于当前业务日期返回 409。重复提交相同 JSON 返回 unchanged。校验失败和写入失败均不会切换当前截面。变更或移除的提单撤销原复核，附件按提单号保留。截面不包含附件原件。
+
+提交成功后核对 `date`、`shipments`、`fees`。附件每次上传一个，表单包含 `snapshotId`、`bl`、`file` 和可选的 `label`。使用 PUT 回执中的截面 ID，校验接口返回的 ID 只表示校验时的当前截面。附件仅限 PDF、JPG、JPEG、PNG、OFD，单文件上限 50 MiB，文件名需含本票提单号、柜号或托单号。附件上传独立提交，失败时可以单独重试。上传后按回执核对 `size` 和 `sha256`。
+
+当前截面不存在或已变化返回 409，提单不存在返回 404。同一提单的同名文件若内容与标签均相同，返回原附件 ID 和首次上传的截面 ID。内容或标签不同返回 409，保留原件。出现冲突时先核对当前截面和原件，不自动覆盖。
 
 ## 服务
 
-线上入口为 [航运](https://198.84.104.201/shipping/)。管理页面由 Nginx 认证和 SHIPPING_ADMINS 白名单双重限制。站点使用内嵌静态资源，页面导入与 REST 接口共用截面校验和事务。复核、附件索引和阈值保存在独立库 pangu_shipping，附件原件保存于 /var/lib/pangu-shipping/uploads。数据备份使用 VPS 的 pangu-shipping-backup.timer。
+线上入口为 [航运](https://198.84.104.201/shipping/)。管理页面由 Nginx 认证和 SHIPPING_ADMINS 白名单双重限制。站点使用内嵌静态资源，截面写入仅通过授权 REST 接口。页面从 `api/state` 读取数据，保留复核、阈值和附件管理。复核、附件索引和阈值保存在独立库 pangu_shipping，附件原件保存于 /var/lib/pangu-shipping/uploads。数据备份使用 VPS 的 pangu-shipping-backup.timer。
 
 服务使用 Go 1.26 与 PostgreSQL。配置 DATABASE_URL、SHIPPING_ADMINS、SHIPPING_UPLOADS 和 SHIPPING_WORKBUDDY_PUBLIC_KEY（32 字节原始公钥的标准 Base64 编码）。默认仅监听 127.0.0.1:18131。Nginx 覆盖客户端身份请求头，业务 API 与管理站点分别处理鉴权。数据库用户仅需本库权限。生产配置文件保存在服务器，禁止提交。
 
@@ -60,44 +70,16 @@ python3 ops/snapshots.py status
 
 口径：原币金额只读，整理阶段不改任何金额；展示 USD 为派生，仅用于横向比较；未知不补 0。
 
-## 离线预览
-
-`web/index.html` 默认在 `assets/data.js` 取数（`window.HEADWAY`），该文件是业务数据、不入仓库。先放入数据文件，再双击 `index.html` 即可在浏览器打开，无需服务器、无需联网（ECharts 已本地化）。
-
-数据由私有数据工作区（头程数据/`_构建`）的各 `build_*.py` 从账单与总表生成，不在本仓库内。
-
 ## 验收
 
 ```sh
-cd tests
-npm ci
-HEADWAY_DATA=fixture.js node test.js
-cd ..
+(cd tests && npm ci && node test.js)
 go test ./...
+go vet ./...
 ```
 
-`tests/test.js` 在 jsdom 中加载 `web/index.html`，遍历 7 条路由，检查视图渲染、无脚本错误、图表配置、资料包列表与详情；ECharts 用空壳桩替代（不需要 canvas）。
-数据默认读 `web/assets/data.js`，也可用环境变量 `HEADWAY_DATA=/path/to/data.js` 指定。
+前端测试用合成截面模拟服务端响应，检查七个页面、图表和资料包详情。PostgreSQL 与 HTTPS 客户端集成测试需指定独立测试库 `SHIPPING_TEST_DATABASE`，数据库名以 `pangu_shipping_test_` 开头。设置 `SHIPPING_TEST_PYTHON` 为安装了 cryptography 的 Python 解释器路径后执行 `go test -count=1 -v ./...`。测试仅使用临时表、临时签名密钥及本机 HTTPS 端口。
 
 ## 开发与发布
 
-- 直接在 `main` 分支开发并提交，不另开分支。
-- 部署远端（`origin`）：`ssh://shipping-git@198.84.104.201/pangu-shipping.git`
-- 推送到 `main` 后服务器自动同步并发布：
-
-  ```sh
-  git push origin main
-  ```
-
-- 查询已运行的提交：
-
-  ```sh
-  ssh shipping-git@198.84.104.201 pangu-shipping-status
-  ```
-
-- 也可以整链走 `./ops/ci-deploy`：前端脚本语法检查 → 本地验收 → 推送 `main` → 轮询 `pangu-shipping-status` 直到与提交一致。
-- GitHub 仓库：<https://github.com/fangwater/pangu-shipping>
-
-### SSH
-
-复用采购模块同一台服务器、同一把部署私钥（`~/.ssh/pangu-purchase-deploy`），账号 `shipping-git`。该登录只接受本仓库的 Git 操作与 `pangu-shipping-status`，不提供其他 shell 命令。
+代码仓库为 [fangwater/pangu-shipping](https://github.com/fangwater/pangu-shipping)。使用主分支 `main`，`git push origin main` 后 us_dev 从 GitHub 自动同步和发布。部署状态由服务器上的 `pangu-shipping-sync.service` 和 `pangu-shipping-deploy.service` 记录。WorkBuddy 也可使用受限的 `shipping-git` 账号和 `ops/ci-deploy` 提交代码。Git 不传输业务数据和附件。

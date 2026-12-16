@@ -1,18 +1,11 @@
 /* 本地验收：在 jsdom 中加载页面，遍历全部路由，收集脚本错误与关键断言
    用法：cd tests && npm ci && node test.js
-   数据：默认读取 web/assets/data.js（业务数据，不进仓库）；也可用 HEADWAY_DATA 指定
 */
 const fs = require("fs");
 const path = require("path");
 const { JSDOM, VirtualConsole } = require("jsdom");
 
 const ROOT = path.join(__dirname, "..", "web");
-const DATA = process.env.HEADWAY_DATA || path.join(ROOT, "assets", "data.js");
-if (!fs.existsSync(DATA)) {
-  console.error("缺少数据文件：" + DATA + "\n请把私有数据工作区生成的数据放到 web/assets/data.js，或用 HEADWAY_DATA 指定路径。");
-  process.exit(1);
-}
-
 const errors = [];
 const vc = new VirtualConsole();
 vc.on("jsdomError", (e) => { if (!/Not implemented/.test(e.message)) errors.push("jsdomError: " + (e.stack || e.message)); });
@@ -44,8 +37,20 @@ function evalFile(file) {
   try { w.eval(fs.readFileSync(file, "utf8")); }
   catch (e) { errors.push(`eval ${file}: ${e.message}\n${e.stack}`); }
 }
-evalFile(DATA);
-evalFile(path.join(ROOT, "assets", "app.js"));
+const dataset = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixture.json'), 'utf8'));
+w.fetch = async (url) => {
+  if (url !== 'api/state') throw new Error('unexpected URL ' + url);
+  return { ok: true, json: async () => ({ dataset, version: 1, thresholds: {r1:15,r2:20,r8:0}, reviews: {}, uploads: {} }) };
+};
+const append = w.document.body.appendChild.bind(w.document.body);
+w.document.body.appendChild = (el) => {
+  if (el.tagName !== 'SCRIPT') return append(el);
+  if (el.getAttribute('src') !== 'assets/app.js') throw new Error('unexpected script ' + el.src);
+  evalFile(path.join(ROOT, 'assets', 'app.js'));
+  el.onload();
+  return el;
+};
+evalFile(path.join(ROOT, 'assets', 'online.js'));
 
 const tick = (ms = 80) => new Promise((r) => setTimeout(r, ms));
 
@@ -57,8 +62,8 @@ const tick = (ms = 80) => new Promise((r) => setTimeout(r, ms));
 
   await tick(150);
 
-  const D = w.HEADWAY;
-  ck(!!D && Array.isArray(D.shipments) && D.shipments.length > 0, "数据未载入 window.HEADWAY");
+  const D = w.shipping.dataset;
+  ck(!!D && Array.isArray(D.shipments) && D.shipments.length > 0, "数据未载入 window.shipping.dataset");
   ck(w.document.querySelectorAll("#nav .nav-item").length === 7, "侧栏导航不是 7 项");
 
   // ---- 七个路由逐页渲染 ----
@@ -137,6 +142,13 @@ const tick = (ms = 80) => new Promise((r) => setTimeout(r, ms));
     const sp = D.shipments.find((x) => x.inspected);
     if (sp) ck(!!sp.pickup, "mark 了查验的票缺提柜日");
   }
+
+  // 服务器暂无截面时，页面不应回退到本地数据或显示导入控件。
+  w.shipping.dataset = null;
+  w.location.hash = "#/overview";
+  await tick();
+  ck(text().includes("未导入航运数据"), "空库状态错误");
+  ck(!w.document.querySelector("#importData,#dataFile"), "仍存在页面导入入口");
 
   // ---- 全程汇总错误 ----
   ck(errors.length === 0, "存在未收集的脚本错误：" + errors.slice(0, 3).join(" | "));

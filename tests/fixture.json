@@ -1,4 +1,4 @@
-window.HEADWAY = {
+{
   "today": "2026-01-01",
   "meta": {
     "scope": "test",
@@ -179,4 +179,4 @@ window.HEADWAY = {
   "cartage": [],
   "contract": [],
   "fx": []
-};
+}

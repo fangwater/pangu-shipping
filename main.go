@@ -23,7 +23,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
-// Explicit list: never embed a private data.js or uploaded originals.
+// Explicit list: never embed private snapshots or uploaded originals.
 //
 //go:embed openapi.json web/index.html web/assets/app.css web/assets/app.js web/assets/online.js web/assets/echarts.min.js
 var assets embed.FS
@@ -49,6 +49,7 @@ CREATE TABLE IF NOT EXISTS shipping_files (
  label text NOT NULL, size bigint NOT NULL, digest text NOT NULL, actor text NOT NULL,
  uploaded_at timestamptz NOT NULL DEFAULT now(), removed_at timestamptz
 );
+ALTER TABLE shipping_files ADD COLUMN IF NOT EXISTS snapshot_id bigint REFERENCES shipping_imports(id);
 CREATE UNIQUE INDEX IF NOT EXISTS shipping_current_name ON shipping_files(bl,name) WHERE removed_at IS NULL;
 CREATE TABLE IF NOT EXISTS shipping_changes (
  version bigint PRIMARY KEY, actor text NOT NULL, action text NOT NULL, bl text NOT NULL,
@@ -119,7 +120,6 @@ func (s *server) routes() http.Handler {
 	mux.Handle("GET /", http.FileServerFS(web))
 	mux.HandleFunc("GET /api/state", s.read)
 	mux.HandleFunc("GET /api/files/{id}", s.download)
-	mux.HandleFunc("POST /api/import", s.importRequest)
 	for _, route := range []string{"PUT /api/review", "DELETE /api/review", "PUT /api/threshold", "POST /api/files", "DELETE /api/files"} {
 		mux.HandleFunc(route, s.write)
 	}
@@ -216,10 +216,7 @@ func (s *server) write(w http.ResponseWriter, r *http.Request) {
 	c := change{tx, r.Header.Get("X-Shipping-User"), r.URL.Query().Get("bl")}
 	action := r.Method + " " + r.URL.Path
 	if r.URL.Path != "/api/threshold" {
-		var entry shipment
-		var raw []byte
-		err = tx.QueryRowContext(ctx, `SELECT t FROM shipping_imports d,shipping_state st,
-   jsonb_array_elements(d.payload->'shipments') t WHERE d.id=st.current_import AND t->>'bl'=$1`, c.bl).Scan(&raw)
+		entry, err := c.shipment(ctx)
 		if errors.Is(err, sql.ErrNoRows) {
 			http.Error(w, "提单不存在", 404)
 			return
@@ -228,12 +225,17 @@ func (s *server) write(w http.ResponseWriter, r *http.Request) {
 			failed(w, err)
 			return
 		}
-		if err = json.Unmarshal(raw, &entry); err != nil {
-			failed(w, err)
-			return
-		}
 		if action == "POST /api/files" {
-			err = s.upload(ctx, c, entry, r.URL.Query().Get("name"), r.URL.Query().Get("label"), data)
+			name, label := r.URL.Query().Get("name"), r.URL.Query().Get("label")
+			if err := validateFile(entry, name, label, data); err != nil {
+				http.Error(w, err.Error(), 400)
+				return
+			}
+			file := newFileInfo(c.bl, name, label, data)
+			if err := s.storeFile(ctx, c, &file, data); err != nil {
+				failed(w, err)
+				return
+			}
 		}
 	}
 	var result json.RawMessage

@@ -1,12 +1,11 @@
 /* 海运头程可视化平台 · 前端逻辑
- * 数据来源：assets/data.js（由 头程数据/_构建 脚本从 v8 总表生成）
  * 口径：原币金额只读；展示 USD 为派生，仅用于横向比较；未知不补 0。
  */
 (function () {
   'use strict';
 
-  const D = window.HEADWAY;
   const online = window.shipping;
+  const D = online.dataset || { today: '', shipments: [], issues: [], tracking: [], payments: [] };
   const S = D.shipments;
   const TODAY = new Date(D.today + 'T00:00:00');
 
@@ -118,7 +117,7 @@
     expView: 'pack',
     packTab: 'fee',
     sortDesc: true,
-    thresholds: online ? { ...online.thresholds } : { r1: 15, r8: 0, r2: 20 },
+    thresholds: { ...online.thresholds },
     boardExpand: false,
     tlAll: false,
     oceanSort: 'total',
@@ -449,58 +448,15 @@
 
   /* ================================================================== 费用中心 · 柜票资料包
    * 一票柜 = 一个资料包。列表只展示档案完整性与状态；费用金额仍来自标准表，原币只读。
-   * 与「采购价格数据中心」的打通走 window.HEADWAY_PROC / window.PDC 适配器，本文件不内置采购数据。
    */
   const PACK_ST = { '已归档': 'c-ok', '待复核': 'c-warn', '待补全': 'c-bad' };
   const BRIDGE = D.procBridge || {};
   const packList = () => S.filter((s) => s.pack);
 
-  /* ---- 采购桥接适配器：采购侧按柜号 → 提单号 → 托单号 依次匹配 ---- */
-  const PROC = (function () {
-    const src = window.HEADWAY_PROC || window.PDC || null;
-    if (!src || !src.shipments) return { on: false, list: [], orphan: [], count: 0, match: () => null };
-    const contracts = src.contracts || [];
-    const list = src.shipments.map((x) => {
-      const files = x.files || {};
-      return {
-        id: x.id || '',
-        container: String(x.container || '').trim(),
-        bl: [].concat(x.bl || []).filter(Boolean).map(String),
-        month: x.month || '',
-        nPurchase: (files['采购'] || []).length,
-        nCustoms: (files['报关'] || []).length,
-        checklist: x.checklist || {},
-        contractCount: x.contractCount != null ? x.contractCount
-          : contracts.filter((c) => c.shipmentId === x.id).length,
-        amount: x.amount != null ? x.amount : null
-      };
-    });
-    const byC = new Map();
-    const byB = new Map();
-    list.forEach((p) => {
-      if (p.container) byC.set(p.container.toUpperCase(), p);
-      p.bl.forEach((b) => byB.set(b.toUpperCase(), p));
-    });
-    function match(s) {
-      if (!s) return null;
-      if (s.container && byC.has(String(s.container).toUpperCase())) return byC.get(String(s.container).toUpperCase());
-      if (s.bl && byB.has(String(s.bl).toUpperCase())) return byB.get(String(s.bl).toUpperCase());
-      return null;
-    }
-    const used = new Set();
-    S.forEach((s) => { const p = match(s); if (p) used.add(p.id); });
-    return { on: true, list, match, orphan: list.filter((p) => !used.has(p.id)), count: list.length };
-  })();
-
-  /* 采购侧匹配：优先用构建期快照（data.js 的 pack.proc），运行时若接了采购数据则以其为准 */
   function procOf(s) {
     if (!s) return null;
-    if (PROC.on) {
-      const rt = PROC.match(s);
-      if (rt) return { runtime: true, matchBy: 'runtime', packs: [rt], containers: rt.container ? [rt.container] : [] };
-    }
     const st = s.pack && s.pack.proc;
-    return st && st.linked ? { runtime: false, matchBy: st.matchBy, packs: st.packs, containers: st.containers } : null;
+    return st && st.linked ? st : null;
   }
   /* 柜号：账单原值优先；其次人工建档的柜票关系（退运改配后柜号变了）；最后用采购资料包按提单号反查 */
   function contOf(s) {
@@ -523,25 +479,15 @@
   }
 
   /* ---- 复核登记：只记「人已经看过并确认」，不改金额、不改档案、不删提示 ---- */
-  const RV_KEY = 'HV_REVIEW_V1';
-  function reviewsAll() {
-    if (online) return online.reviews;
-    try { return JSON.parse(localStorage.getItem(RV_KEY) || '{}'); } catch (e) { return {}; }
-  }
-  function reviewOf(bl) { return reviewsAll()[bl] || null; }
+  function reviewOf(bl) { return online.reviews[bl] || null; }
   async function saveReview(bl, rec) {
-    if (online) {
-      try {
-        const result = await online.write('review?bl=' + encodeURIComponent(bl), rec ? 'PUT' : 'DELETE',
-          rec ? JSON.stringify({ note: rec.note }) : undefined);
-        if (rec) online.reviews[bl] = result;
-        else delete online.reviews[bl];
-        return true;
-      } catch (err) { online.error(err); alert(err.message); return false; }
-    }
-    const all = reviewsAll();
-    if (rec) all[bl] = rec; else delete all[bl];
-    try { localStorage.setItem(RV_KEY, JSON.stringify(all)); return true; } catch (e) { alert("本机保存失败"); return false; }
+    try {
+      const result = await online.write('review?bl=' + encodeURIComponent(bl), rec ? 'PUT' : 'DELETE',
+        rec ? JSON.stringify({ note: rec.note }) : undefined);
+      if (rec) online.reviews[bl] = result;
+      else delete online.reviews[bl];
+      return true;
+    } catch (err) { online.error(err); alert(err.message); return false; }
   }
   /* 状态展示：已复核只覆盖「待复核」这一档（缺文件的仍显示待补全，两件事不混） */
   function packStatusView(s) {
@@ -605,7 +551,6 @@
     const usd0 = sum(list, (s) => s.origUsd);
     const hasRmb = list.some((s) => isNum(s.origRmb));
     const hasUsd = list.some((s) => isNum(s.origUsd));
-    const linked = PROC.on ? list.filter((s) => procOf(s)).length : 0;
 
     const html = ''
       + '<div class="page-head"><div><h1>历史费用中心</h1>'
@@ -640,7 +585,7 @@
       + '<label class="switch"><input type="checkbox" id="f-gap"' + (f.gapOnly ? ' checked' : '') + '><i></i>只看缺口</label>'
       + '<label class="switch"><input type="checkbox" id="f-issue"' + (f.issueOnly ? ' checked' : '') + '><i></i>只看异常</label>'
       + '<span style="margin-left:auto;font-size:11.5px;color:#98a2b3">命中 ' + list.length + ' 票'
-      + (PROC.on ? ' · 采购已关联 ' + linked + ' 票' : '') + '</span>'
+      + '</span>'
       + '</div>'
       + packTable(list)
       + '</div>'
@@ -864,17 +809,7 @@
   }
 
   /* ================================================================== 资料包详情 / 复核 */
-  const UP_KEY = 'headway.uploads.v1';
-  function uploadsOf(id) {
-    if (online) return online.uploads[id] || [];
-    try { return (JSON.parse(localStorage.getItem(UP_KEY) || '{}')[id]) || []; } catch (e) { return []; }
-  }
-  function saveUploads(id, arr) {
-    let all = {};
-    try { all = JSON.parse(localStorage.getItem(UP_KEY) || '{}'); } catch (e) { all = {}; }
-    all[id] = arr;
-    try { localStorage.setItem(UP_KEY, JSON.stringify(all)); } catch (e) { }
-  }
+  function uploadsOf(id) { return online.uploads[id] || []; }
   function bytes(n) {
     if (!isNum(n)) return '—';
     return n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
@@ -1151,7 +1086,6 @@
       + '<div class="drop" id="pk-drop"><b>选择文件</b></div>'
       + '<input type="file" id="pk-file" multiple accept=".pdf,.jpg,.jpeg,.png,.ofd" style="display:none">'
       + '<div id="pk-up-list">' + upListHtml(ups) + '</div>'
-      + '<div class="note info" style="margin-top:10px">' + (online ? '附件保存到服务器，不改变原始档案。' : '离线模式仅在本机登记文件名。') + '</div>'
 
       + '</div></div></div>'
 
@@ -1239,13 +1173,11 @@
 
     list.querySelectorAll('[data-rm]').forEach((b) => {
       b.onclick = async () => {
-        if (online) {
-          const item = uploadsOf(s.bl).find((u) => u.name === b.dataset.rm);
-          if (!item || !confirm('确认移除附件 ' + item.name + '？')) return;
-          try {
-            online.uploads[s.bl] = await online.write('files?' + new URLSearchParams({ bl: s.bl, id: item.id }), 'DELETE');
-          } catch (err) { online.error(err); return; }
-        } else saveUploads(s.bl, uploadsOf(s.bl).filter((u) => u.name !== b.dataset.rm));
+        const item = uploadsOf(s.bl).find((u) => u.name === b.dataset.rm);
+        if (!item || !confirm('确认移除附件 ' + item.name + '？')) return;
+        try {
+          online.uploads[s.bl] = await online.write('files?' + new URLSearchParams({ bl: s.bl, id: item.id }), 'DELETE');
+        } catch (err) { online.error(err); return; }
         list.innerHTML = upListHtml(uploadsOf(s.bl));
         bindUpload(s, p);
       };
@@ -1273,16 +1205,12 @@
         results.push({ name: f.name, size: f.size, status: status, msg: msg, typeLabel: typeLabel, at: new Date().toISOString() });
       });
       /* 只登记通过校验的文件；未通过的只在校验弹窗里提示，不进档案清单 */
-      const okOnes = results.filter((r) => r.status === 'ok');
-      const next = cur.filter((u) => !okOnes.some((r) => r.name === u.name)).concat(okOnes);
-      if (online) {
-        for (const [i, entry] of results.entries()) {
-          if (entry.status !== 'ok') continue;
-          const query = new URLSearchParams({ bl: s.bl, name: entry.name, label: entry.typeLabel });
-          try { online.uploads[s.bl] = await online.write('files?' + query, 'POST', files[i]); }
-          catch (err) { entry.status = 'bad'; entry.msg = err.message; }
-        }
-      } else saveUploads(s.bl, next);
+      for (const [i, entry] of results.entries()) {
+        if (entry.status !== 'ok') continue;
+        const query = new URLSearchParams({ bl: s.bl, name: entry.name, label: entry.typeLabel });
+        try { online.uploads[s.bl] = await online.write('files?' + query, 'POST', files[i]); }
+        catch (err) { entry.status = 'bad'; entry.msg = err.message; }
+      }
       if (!list.isConnected) return;
       list.innerHTML = upListHtml(uploadsOf(s.bl));
       bindUpload(s, p);
@@ -1360,7 +1288,7 @@
         + '<tr><td class="mono">账单柜号</td><td class="mono">' + esc(p.container || '（账单未写）') + '</td>'
         + '<td class="sub2">' + (p.container ? '有柜号，优先按柜号匹配' : '缺失 → 回退提单号') + '</td></tr>'
         + '<tr><td class="mono">提单号</td><td class="mono">' + esc(s.bl) + '</td>'
-        + '<td class="sub2">' + (pr ? { container: '按柜号命中', bl: '按提单号命中', 'bl-suffix': '按提单号后缀命中', runtime: '运行时匹配' }[pr.matchBy] || '命中' : '采购侧无此提单号') + '</td></tr>'
+        + '<td class="sub2">' + (pr ? { container: '按柜号命中', bl: '按提单号命中', 'bl-suffix': '按提单号后缀命中' }[pr.matchBy] || '命中' : '采购侧无此提单号') + '</td></tr>'
         + '<tr><td class="mono">采购反查柜号</td><td class="mono">' + esc(cont.src === 'proc' ? cont.v : '—') + '</td>'
         + '<td class="sub2">' + (cont.src === 'proc' ? '账单未写柜号，显示采购侧柜号' : '无需回填') + '</td></tr>'
         + '</tbody></table>';
@@ -1383,8 +1311,8 @@
         + (k.missingNote ? '<div class="pp-f sub2">' + esc(k.missingNote) + '</div>' : '')
         + '</div>').join('');
       return '<div class="note info" style="margin-bottom:12px"><div><b>已关联 ' + pr.packs.length + ' 个采购资料包</b>'
-        + (pr.runtime ? '（实时读取）' : '（采购数据快照 ' + ((D.procIndex && D.procIndex.meta && D.procIndex.meta.generatedAt) || '—') + '）')
-        + '。采购按柜建档，海运账单按票出账，两边靠柜号/提单号对上。</div></div>'
+        + '（采购数据快照 ' + esc((D.procIndex && D.procIndex.meta && D.procIndex.meta.generatedAt) || '—') + '）'
+        + '</div></div>'
         + cards
         + '<div class="note" style="margin-top:12px"><div>只做<b>资料关联与柜号回填</b>：采购侧合同额、报关额与海运账单口径不同，不在本页对账，也不改写任何金额。</div></div>'
         + keyRows;
@@ -1858,12 +1786,10 @@
   }
 
   async function changeThreshold(key, value) {
-    if (online) {
-      try {
-        await online.write('threshold', 'PUT', JSON.stringify({key, value}));
-        online.thresholds[key] = value;
-      } catch (err) { online.error(err); value = online.thresholds[key]; }
-    }
+    try {
+      await online.write('threshold', 'PUT', JSON.stringify({key, value}));
+      online.thresholds[key] = value;
+    } catch (err) { online.error(err); value = online.thresholds[key]; }
     state.thresholds[key] = value;
     render({ keepScroll: true });
   }
@@ -3075,7 +3001,7 @@
     document.querySelectorAll('.nav-item').forEach((n) => n.classList.toggle('active', n.dataset.route === state.route
       || (state.route === 'pack' && n.dataset.route === 'expenses')));
     if (!(opts && opts.keepScroll)) window.scrollTo(0, 0);
-    if (online && !online.dataset) {
+    if (!online.dataset) {
       $('#view').innerHTML = '<div class="card"><div class="empty">未导入航运数据</div></div>';
       return;
     }
@@ -3158,7 +3084,7 @@
     const v = $('#footVer');
     const t = $('#footStat');
     if (v) v.textContent = '数据版本 ' + (D.today || '—');
-    if (t && (!online || online.dataset)) {
+    if (t && online.dataset) {
       const rows = sum(D.shipments, (s) => (s.fees ? s.fees.length : 0));
       t.textContent = D.shipments.length + ' 票 · ' + rows + ' 费用行 · '
         + ((D.pendingStat && D.pendingStat.n) || 0) + ' 柜未出账';

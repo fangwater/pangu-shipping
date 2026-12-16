@@ -31,11 +31,12 @@
         <span class="muted" id="crumbSub">全量口径</span>
       </div>
       <div class="top-actions">
-        <span class="pill pill-quiet" title="整理阶段未修改任何金额，人民币仍为人民币、美元仍为美元">原币未改</span>
-        <span class="pill pill-quiet" title="展示USD＝原币÷账单月汇率，仅用于横向比较">展示USD＝派生</span>
+        <button class="btn btn-primary" hidden id="importData">导入航运数据</button>
+        <input type="file" id="dataFile" accept=".js,.json" hidden>
         <button class="btn btn-ghost" id="btnGlossary">口径说明</button>
       </div>
     </header>
+    <div role="alert" id="requestError" hidden></div>
     <div class="view" id="view"></div>
   </main>
 </div>
@@ -45,7 +46,6 @@
 <div class="modal-wrap" id="modalWrap" aria-hidden="true"><div class="modal" id="modal"></div></div>
 
 <script src="assets/echarts.min.js"></script>
-<script src="assets/data.js"></script>
-<script src="assets/app.js"></script>
+<script src="assets/online.js"></script>
 </body>
 </html>

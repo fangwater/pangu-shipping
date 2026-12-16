@@ -4,6 +4,7 @@ set -euo pipefail
 server=${PANGU_DEPLOY_HOST:-198.84.104.201}
 commit=$(git rev-parse HEAD)
 
+go test ./...
 # 1) 前端脚本语法检查
 for script in web/assets/*.js; do
     node --check "$script"
@@ -13,7 +14,7 @@ done
 if [[ -f web/assets/data.js ]]; then
     (cd tests && node test.js)
 else
-    printf '%s\n' 'Skip tests: web/assets/data.js not present' >&2
+    (cd tests && HEADWAY_DATA=fixture.js node test.js)
 fi
 
 # 3) 推送 main 到部署远端（推送后服务器自动同步）

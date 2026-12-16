@@ -1,0 +1,8 @@
+[Unit]
+Description=Build and activate synced Pangu Shipping release
+After=pangu-shipping-sync.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/pangu-shipping/deploy
+TimeoutStartSec=10min

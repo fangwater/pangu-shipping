@@ -1,0 +1,28 @@
+[Unit]
+Description=Pangu Shipping
+Wants=postgresql.service
+After=postgresql.service
+
+[Service]
+User=pangu-shipping
+Group=pangu-shipping
+StateDirectory=pangu-shipping
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/pangu-shipping
+Environment="DATABASE_URL=postgresql:///pangu_shipping?host=/var/run/postgresql&user=pangu-shipping"
+Environment=SHIPPING_UPLOADS=/var/lib/pangu-shipping/uploads
+EnvironmentFile=/etc/pangu-shipping/access.env
+ExecStart=/opt/pangu-shipping/current
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+PrivateTmp=yes
+PrivateDevices=yes
+InaccessiblePaths=/var/lib/pangu-purchase /etc/pangu-purchase /etc/pangu-backup
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

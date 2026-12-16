@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+case "${SSH_ORIGINAL_COMMAND-}" in
+    "git-upload-pack '/pangu-shipping.git'")
+        exec /usr/bin/ssh -T git@github.com "git-upload-pack 'fangwater/pangu-shipping.git'"
+        ;;
+    "git-receive-pack '/pangu-shipping.git'")
+        exec /usr/bin/ssh -T git@github.com "git-receive-pack 'fangwater/pangu-shipping.git'"
+        ;;
+    pangu-shipping-status)
+        /usr/bin/curl -fsS --max-time 5 http://127.0.0.1:18131/api/health |
+            python3 -c 'import json,sys; print(json.load(sys.stdin)["revision"])'
+        ;;
+    *) echo 'Only shipping Git operations and deployment status are available.' >&2; exit 1 ;;
+esac

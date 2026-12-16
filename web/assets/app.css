@@ -439,3 +439,7 @@ select:focus,input:focus{border-color:#9db4f0;box-shadow:0 0 0 3px rgba(29,78,21
   .pk-al .pk-al-d{min-width:100%}
   .pk-al .pk-al-n{margin-left:0}
 }
+
+[hidden] { display: none !important; }
+#requestError { margin: 16px 24px 0; padding: 10px 14px; color: var(--red); background: var(--red-soft); border-radius: 8px; }
+.up-i a.up-n { color: var(--brand); text-decoration: underline; }

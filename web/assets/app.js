@@ -6,6 +6,7 @@
   'use strict';
 
   const D = window.HEADWAY;
+  const online = window.shipping;
   const S = D.shipments;
   const TODAY = new Date(D.today + 'T00:00:00');
 
@@ -117,7 +118,7 @@
     expView: 'pack',
     packTab: 'fee',
     sortDesc: true,
-    thresholds: { r1: 15, r8: 0, r2: 20 },
+    thresholds: online ? { ...online.thresholds } : { r1: 15, r8: 0, r2: 20 },
     boardExpand: false,
     tlAll: false,
     oceanSort: 'total',
@@ -283,8 +284,8 @@
 
     const html = ''
       + '<div class="page-head"><div><h1>总览驾驶舱</h1>'
-      + '<p>' + esc(D.meta.scope) + '　·　整理自《资料整理设计规范》阶段 0，费用金额与币种原样保留，展示 USD 仅为派生比较口径。</p></div>'
-      + '<div style="display:flex;gap:8px"><button class="btn btn-ghost btn-sm" id="ov-tour">数据怎么读</button>'
+      + '</div>'
+      + '<div style="display:flex;gap:8px"><button class="btn btn-ghost btn-sm" id="ov-tour">口径说明</button>'
       + '<button class="btn btn-primary btn-sm" id="ov-export">导出总览 CSV</button></div></div>'
 
       + '<div class="grid g6" style="margin-bottom:14px">'
@@ -521,16 +522,26 @@
     return '<span class="chip ' + (PACK_ST[st] || 'c-gray') + ' c-dot">' + esc(st) + '</span>';
   }
 
-  /* ---- 复核登记（本机）：只记「人已经看过并确认」，不改金额、不改档案、不删提示 ---- */
+  /* ---- 复核登记：只记「人已经看过并确认」，不改金额、不改档案、不删提示 ---- */
   const RV_KEY = 'HV_REVIEW_V1';
   function reviewsAll() {
+    if (online) return online.reviews;
     try { return JSON.parse(localStorage.getItem(RV_KEY) || '{}'); } catch (e) { return {}; }
   }
   function reviewOf(bl) { return reviewsAll()[bl] || null; }
-  function saveReview(bl, rec) {
+  async function saveReview(bl, rec) {
+    if (online) {
+      try {
+        const result = await online.write('review?bl=' + encodeURIComponent(bl), rec ? 'PUT' : 'DELETE',
+          rec ? JSON.stringify({ note: rec.note }) : undefined);
+        if (rec) online.reviews[bl] = result;
+        else delete online.reviews[bl];
+        return true;
+      } catch (err) { online.error(err); alert(err.message); return false; }
+    }
     const all = reviewsAll();
     if (rec) all[bl] = rec; else delete all[bl];
-    try { localStorage.setItem(RV_KEY, JSON.stringify(all)); } catch (e) { }
+    try { localStorage.setItem(RV_KEY, JSON.stringify(all)); return true; } catch (e) { alert("本机保存失败"); return false; }
   }
   /* 状态展示：已复核只覆盖「待复核」这一档（缺文件的仍显示待补全，两件事不混） */
   function packStatusView(s) {
@@ -542,7 +553,7 @@
   function packStatusOf(s) {
     const v = packStatusView(s);
     const tip = v.rv
-      ? '本机已确认复核：' + v.rv.at + (v.rv.note ? '　备注：' + v.rv.note : '') + '（提示仍保留在页面上）'
+      ? '已复核：' + v.rv.at + (v.rv.note ? '　备注：' + v.rv.note : '') + '（提示仍保留在页面上）'
       : (v.label === '待复核'
         ? '必传资料已齐，但有 ' + (s.issueCount || 0) + ' 条提示/存疑待你确认；在「提示与待核」点「确认复核」可标记已复核'
         : '');
@@ -598,7 +609,7 @@
 
     const html = ''
       + '<div class="page-head"><div><h1>历史费用中心</h1>'
-      + '<p>一票柜 = 一个资料包。账单、发票、报关、卡派文件按票归档，缺口直接标出；费用口径与原币金额不在本页改写。</p></div>'
+      + '</div>'
       + '<div class="actions"><div class="seg-ctl">'
       + '<button class="' + (state.expView !== 'fee' ? 'on' : '') + '" data-exp="pack">资料包</button>'
       + '<button class="' + (state.expView === 'fee' ? 'on' : '') + '" data-exp="fee">费用行台账</button></div>'
@@ -639,7 +650,7 @@
       + (D.packMeta ? D.packMeta.ticketFiles : '—') + ' 个可归属到具体柜票，'
       + (D.packMeta ? D.packMeta.sharedFiles : '—') + ' 个是货代月度汇总（一份账单覆盖多票，不重复计入单票）。'
       + '「已具备」只代表档案里有对应文件，不代表金额已核准。'
-      + '<a href="javascript:void(0)" id="open-bridge" style="color:#1d4ed8;margin-left:6px">采购打通接口说明 ›</a></div></div>'
+      + '<a role="button" tabindex="0" id="open-bridge" style="color:#1d4ed8;margin-left:6px">采购打通接口说明 ›</a></div></div>'
 
       + shipLiftNote();
 
@@ -755,8 +766,8 @@
         const p = s.pack;
         const pr = procOf(s);
         const cont = contOf(s);
-        const nBill = p.slots.bill.count;
-        const nInv = p.slots.invoice.count;
+        const nBill = p.slots.bill?.count ?? 0;
+        const nInv = p.slots.invoice?.count ?? 0;
         const tone = p.status === '已归档' ? 'ok' : p.status === '待复核' ? 'warn' : 'bad';
         return '<tr class="clickable" data-pack="' + esc(s.bl) + '">'
           + '<td class="sub2 nowrap">' + esc(s.month || '缺开航日') + '</td>'
@@ -825,7 +836,7 @@
         + (S.filter((s) => contOf(s).src === 'linkage').length
           ? '；另有 ' + S.filter((s) => contOf(s).src === 'linkage').length
             + ' 票柜号变了（退运改配），按柜票关系人工确认的柜号显示（标注「人工确认」）' : '')],
-      ['匹配顺序', '柜号 → 提单号 → 提单号后缀（如 2315711194 ⊂ OOLU2315711194，长度差 ≤ 5）'],
+      ['匹配顺序', '柜号 → 提单号 → 提单号后缀（长度差 ≤ 5）'],
       ['采购侧规模', (IX.meta.sourceStats ? IX.meta.sourceStats.shipments : '—') + ' 个柜票资料包 · '
         + ((IX.meta.sourceStats && IX.meta.sourceStats.contracts) || '—') + ' 份合同'],
       ['数据快照', IX.meta.generatedAt + '（采购模块只读，不改采购文件）'],
@@ -848,15 +859,14 @@
         + '<span class="sub2">' + (o.contractCount || 0) + ' 份合同 · ' + (o.nPurchase || 0) + ' 采购文件</span>'
         + '<span class="sub2" style="margin-left:auto">' + esc((o.bl || []).join(' / ')) + '</span></div>').join('')
       + '</div><div class="sub2" style="margin-top:6px">这些柜子采购侧资料已归档，海运账单还没到，所以本侧没有费用行——不是零费用。</div></div>'
-      + '<div class="dr-sec"><h4>运行时接入（可选）</h4>'
-      + '<pre class="code-blk">&lt;script src="../../海运与采购/采购模块/采购价格数据中心/data/pdc-data.js"&gt;&lt;/script&gt;\n'
-      + '&lt;!-- 引入后 app.js 检测到 window.PDC，会用实时数据覆盖本页快照 --&gt;</pre>'
-      + '<div class="sub2" style="margin-top:6px">当前页面用的是构建期快照；接实时数据后以实时为准。</div></div>');
+      + '</div>');
+
   }
 
   /* ================================================================== 资料包详情 / 复核 */
   const UP_KEY = 'headway.uploads.v1';
   function uploadsOf(id) {
+    if (online) return online.uploads[id] || [];
     try { return (JSON.parse(localStorage.getItem(UP_KEY) || '{}')[id]) || []; } catch (e) { return []; }
   }
   function saveUploads(id, arr) {
@@ -875,7 +885,7 @@
     /* 0 不等于「有金额」：纯人民币票的 origUsd 是 0，不能渲染成「$0」抢占主位 */
     const usd = isNum(s.origUsd) && s.origUsd > 0 ? s.origUsd : null;
     const rmb = isNum(s.origRmb) && s.origRmb > 0 ? s.origRmb : null;
-    /* 整数就不显示小数，有分就保留到分——原账单 12,256.24 或 10,353.55 被截成整数，
+    /* 整数就不显示小数，有分就保留到分——原账单小数被截成整数，
        对账时会差几分钱说不清，所以这里按值判断位数，不统一四舍五入 */
     const fx = (v) => (Math.abs(v - Math.round(v)) < 0.005 ? n0(v) : n2(v));
     const out = [];
@@ -981,7 +991,7 @@
       + '</div>';
   }
 
-  /* 复核弹窗：把「要复核什么」逐条摊开；确认后只记本机结论，不改数据 */
+  /* 复核弹窗：把「要复核什么」逐条摊开；确认后只记复核结论，不改数据 */
   function openReviewModal(s, p) {
     const iss = s.issues || [];
     const doubt = iss.filter((i) => i.verdict === '存疑');
@@ -992,10 +1002,8 @@
       + '<td class="r tnum">' + (isNum(i.amt) ? esc(i.ccy) + ' ' + n2(i.amt) : '—') + '</td>'
       + '<td class="sub2">' + esc(i.memo || '') + '</td></tr>';
     openModal('复核 · ' + (s.bl || ''), ''
-      + '<div class="note info" style="margin-bottom:12px"><div><b>复核要确认什么</b>：下面每条都已按规则核过金额——'
-      + '要么是「金额已确认、只是高于常用价」（提示），要么是「还有缺口、要补凭证」（存疑）。'
-      + '确认复核＝你已逐条看过并认可现有金额与口径，本票标记「已复核」；'
-      + '<b>提示不会删除</b>，金额、原始档案、规则判定都不改动。</div></div>'
+      + '<div class="note info">复核不修改金额、原始档案或规则判定。</div>'
+
       + (miss.length ? '<h4>必传资料缺项</h4><p>' + esc(miss.join('、')) + '：补齐后才算资料完整，与金额复核分开。</p>' : '')
       + (iss.length ? '<h4>逐条明细（' + iss.length + ' 条）</h4>'
         + '<table class="tbl"><thead><tr><th style="width:62px">判定</th><th>异常项目</th>'
@@ -1004,7 +1012,7 @@
       + (doubt.length ? '<div class="note warn" style="margin-top:12px"><div><b>注意</b>：其中 ' + doubt.length
         + ' 条是「存疑」。确认复核只代表你看过，<b>不代表缺口已补</b>；凭证到齐后要在待核事项里更新结论。</div></div>' : '')
       + '<h4 style="margin-top:14px">复核备注（可空）</h4>'
-      + '<textarea id="rv-note" rows="2" placeholder="例如：与货代口头确认，税金按账单保留" '
+      + '<textarea id="rv-note" rows="2" '
       + 'style="width:100%;border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:12.5px;font-family:inherit;resize:vertical"></textarea>'
       + '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px">'
       + '<button class="btn btn-ghost" id="rv-cancel">取消</button>'
@@ -1012,15 +1020,15 @@
     const nb = $('#rv-note');
     if (nb) nb.focus();
     $('#rv-cancel').onclick = closeModal;
-    $('#rv-ok').onclick = () => {
+    $('#rv-ok').onclick = async () => {
       const note = (nb && nb.value || '').trim();
       const d = new Date();
       const z = (x) => String(x).padStart(2, '0');
-      saveReview(s.bl, {
+      if (!await saveReview(s.bl, {
         at: d.getFullYear() + '-' + z(d.getMonth() + 1) + '-' + z(d.getDate())
           + ' ' + z(d.getHours()) + ':' + z(d.getMinutes()),
         n: iss.length, doubt: doubt.length, miss: miss.length, note: note
-      });
+      })) return;
       closeModal();
       render({ keepScroll: true });
     };
@@ -1140,11 +1148,11 @@
       + '<div class="card"><div class="card-h"><h3>上传资料</h3>'
       + '<span class="sub">PDF / JPG / PNG / OFD，≤ 50MB，文件名需含本票柜号或提单号</span></div>'
       + '<div class="card-b">'
-      + '<div class="drop" id="pk-drop"><b>拖拽文件到此处，或点击选择</b><span>文件名须含 ' + esc([cont.v, s.bl].filter(Boolean).join(' 或 ')) + '</span></div>'
+      + '<div class="drop" id="pk-drop"><b>选择文件</b></div>'
       + '<input type="file" id="pk-file" multiple accept=".pdf,.jpg,.jpeg,.png,.ofd" style="display:none">'
       + '<div id="pk-up-list">' + upListHtml(ups) + '</div>'
-      + '<div class="note info" style="margin-top:10px"><div>仅做文件级校验（格式 / 大小 / 命名 / 重复），不解析正文、不做 OCR。'
-      + '登记结果保存在本机浏览器，不会上传到服务器，也不改动档案内的原始文件。</div></div>'
+      + '<div class="note info" style="margin-top:10px">' + (online ? '附件保存到服务器，不改变原始档案。' : '离线模式仅在本机登记文件名。') + '</div>'
+
       + '</div></div></div>'
 
       + '<div class="card">'
@@ -1190,9 +1198,9 @@
       b.onclick = () => jumpToTab(b.dataset.jump);
     });
     document.querySelectorAll('[data-rv]').forEach((b) => {
-      b.onclick = () => {
+      b.onclick = async () => {
         if (b.dataset.rv === 'do') { openReviewModal(s, p); return; }
-        saveReview(s.bl, null);
+        if (!await saveReview(s.bl, null)) return;
         render({ keepScroll: true });
       };
     });
@@ -1207,9 +1215,10 @@
 
   function upListHtml(ups) {
     if (!ups.length) return '';
-    return '<div class="up-list"><div class="up-h">本次会话已登记 ' + ups.length + ' 个文件</div>'
+    return '<div class="up-list"><div class="up-h">已登记 ' + ups.length + ' 个文件</div>'
       + ups.map((u) => '<div class="up-i"><span class="tag ' + (u.status === 'ok' ? 'ok' : 'bad') + '">' + esc(u.typeLabel || '未分类') + '</span>'
-        + '<span class="up-n">' + esc(u.name) + '</span><span class="sub2">' + bytes(u.size) + '</span>'
+        + (u.id ? '<a class="up-n" href="api/files/' + u.id + '">' + esc(u.name) + '</a>' : '<span class="up-n">' + esc(u.name) + '</span>')
+        + '<span class="sub2">' + bytes(u.size) + '</span>'
         + '<span class="sub2">' + esc(u.msg || '校验通过') + '</span>'
         + '<button class="btn btn-ghost btn-sm" data-rm="' + esc(u.name) + '">移除</button></div>').join('')
       + '</div>';
@@ -1229,15 +1238,23 @@
     fi.onchange = () => handle(fi.files);
 
     list.querySelectorAll('[data-rm]').forEach((b) => {
-      b.onclick = () => {
-        saveUploads(s.bl, uploadsOf(s.bl).filter((u) => u.name !== b.dataset.rm));
+      b.onclick = async () => {
+        if (online) {
+          const item = uploadsOf(s.bl).find((u) => u.name === b.dataset.rm);
+          if (!item || !confirm('确认移除附件 ' + item.name + '？')) return;
+          try {
+            online.uploads[s.bl] = await online.write('files?' + new URLSearchParams({ bl: s.bl, id: item.id }), 'DELETE');
+          } catch (err) { online.error(err); return; }
+        } else saveUploads(s.bl, uploadsOf(s.bl).filter((u) => u.name !== b.dataset.rm));
         list.innerHTML = upListHtml(uploadsOf(s.bl));
         bindUpload(s, p);
       };
     });
 
-    function handle(files) {
-      const keys = [p.container, p.containerResolved, s.bl, s.order].filter(Boolean);
+    async function handle(files) {
+      files = Array.from(files);
+      fi.value = '';
+      const keys = [s.container, p.container, p.containerResolved, s.bl, s.order].filter(Boolean);
       const cur = uploadsOf(s.bl);
       const results = [];
       Array.prototype.forEach.call(files, (f) => {
@@ -1258,8 +1275,16 @@
       /* 只登记通过校验的文件；未通过的只在校验弹窗里提示，不进档案清单 */
       const okOnes = results.filter((r) => r.status === 'ok');
       const next = cur.filter((u) => !okOnes.some((r) => r.name === u.name)).concat(okOnes);
-      saveUploads(s.bl, next);
-      list.innerHTML = upListHtml(next);
+      if (online) {
+        for (const [i, entry] of results.entries()) {
+          if (entry.status !== 'ok') continue;
+          const query = new URLSearchParams({ bl: s.bl, name: entry.name, label: entry.typeLabel });
+          try { online.uploads[s.bl] = await online.write('files?' + query, 'POST', files[i]); }
+          catch (err) { entry.status = 'bad'; entry.msg = err.message; }
+        }
+      } else saveUploads(s.bl, next);
+      if (!list.isConnected) return;
+      list.innerHTML = upListHtml(uploadsOf(s.bl));
       bindUpload(s, p);
       const bad = results.filter((r) => r.status !== 'ok');
       if (bad.length) {
@@ -1442,7 +1467,7 @@
     const list = filteredShipments();
     $('#view').innerHTML = ''
       + '<div class="page-head"><div><h1>历史费用中心</h1>'
-      + '<p>逐费用行台账。每行带费用段与来源；原币只读，展示 USD 为派生列。</p></div>'
+      + '</div>'
       + '<div class="actions"><div class="seg-ctl">'
       + '<button data-exp="pack">资料包</button><button class="on" data-exp="fee">费用行台账</button></div>'
       + '<button class="btn btn-ghost btn-sm" id="ex-export">导出费用行</button></div></div>'
@@ -1490,7 +1515,7 @@
       + '<th class="r" title="人民币行＝账单月 USD/CNY；港币行＝该单自带的 HKD/CNY 0.88；美元行留空（原币即美元）">折算汇率</th>'
       + '<th class="r">展示USD</th><th>来源</th><th>分摊</th><th>异常</th></tr></thead><tbody>'
       + (rows.length ? rows.slice(0, 400).map((x) => '<tr>'
-        + '<td><a href="javascript:void(0)" data-open="' + esc(x._s.bl) + '" class="bl" style="color:#1d4ed8">' + esc(x._s.bl) + '</a></td>'
+        + '<td><a role="button" tabindex="0" data-open="' + esc(x._s.bl) + '" class="bl" style="color:#1d4ed8">' + esc(x._s.bl) + '</a></td>'
         + '<td><span class="chip" style="background:' + SEG_COLOR[x.seg] + '12;color:' + SEG_COLOR[x.seg] + '">' + x.seg + '</span></td>'
         + '<td>' + esc(x.name) + (x.name !== x.raw ? '<span class="sub2">（原文 ' + esc(x.raw) + '）</span>' : '') + '</td>'
         + '<td>' + x.ccy + '</td>'
@@ -1755,8 +1780,8 @@
 
     const html = ''
       + '<div class="page-head"><div><h1>对账单审核中心</h1>'
-      + '<p>东立信走合同价精确比对，其余主体走「历史均价／常用价 + 阈值」。判定分三档：合理 / 存疑 / 需说明；'
-      + '证据不足时不判「不合理」——这一点比多打几个红标更重要。</p></div>'
+      + '</div>'
+
       + '<button class="btn btn-primary btn-sm" id="au-export">导出差异记录表</button></div>'
 
       + '<div class="grid g4" style="margin-bottom:14px">'
@@ -1769,21 +1794,7 @@
       + kpiCard({ label: '涉及差异票数', value: covered, unit: '票 / ' + S.length, sub: '其余票只做了台账归集 ≠ 已核实合理' })
       + '</div>'
 
-      + '<div class="grid g1-2" style="margin-bottom:14px">'
-      + '<div class="card"><div class="card-h"><h3>上传对账单</h3><span class="sub">设计位</span></div><div class="card-b">'
-      + '<div class="drop" id="au-drop"><div style="font-size:22px;margin-bottom:6px">⇪</div>'
-      + '<b>把货代对账单拖到这里</b><span>支持 .xlsx / .csv　·　当前为静态展示，未接入解析引擎</span></div>'
-      + '<div class="hr"></div>'
-      + '<div style="font-size:11.5px;color:#667085;line-height:2.05">'
-      + '<div><b style="color:#344054">① 识别</b>　货代主体 / 提单号 / 柜号 / 名目 / 币种</div>'
-      + '<div><b style="color:#344054">② 归集</b>　按柜拆分，落 tbl_fee</div>'
-      + '<div><b style="color:#344054">③ 比对</b>　合同价（东立信）或历史均价</div>'
-      + '<div><b style="color:#344054">④ 判定</b>　合理 / 存疑 / 需说明</div>'
-      + '<div><b style="color:#344054">⑤ 复核</b>　人工确认后才回写结论</div>'
-      + '</div>'
-      + '<div class="note" style="margin-top:11px"><div>本平台是<b>数据整理产物的只读视图</b>，不做在线解析与写入。'
-      + '假的上传成功比没有上传更危险，所以这里只说明流程。</div></div>'
-      + '</div></div>'
+      + '<div style="margin-bottom:14px">'
 
       + '<div class="card"><div class="card-h"><h3>规则命中（阈值可调）</h3><span class="sub">调整后即时重算</span></div>'
       + '<div class="card-b" style="padding-top:10px">'
@@ -1838,21 +1849,23 @@
     $('#view').innerHTML = html;
     ['r1', 'r8', 'r2'].forEach((k) => {
       const inp = $('#th-' + k);
-      if (inp) inp.onchange = (e) => { state.thresholds[k] = Number(e.target.value) || 0; render(); };
+      if (inp) inp.onchange = (e) => changeThreshold(k, e.target.valueAsNumber);
     });
-    $('#au-drop').onclick = () => openModal('关于「上传对账单」', ''
-      + '<p>这是一个<b>静态数据视图</b>，没有后端、没有解析服务、也不会写入任何文件。所以这里的上传区只做设计位说明。</p>'
-      + '<h4>为什么不直接做一个能拖文件的假上传</h4>'
-      + '<p>因为拖进去也不会真的识别柜号、费用名目和币种，只会给你一个「上传成功」的假象。对账场景里，假成功比没功能危险得多。</p>'
-      + '<h4>接入后的真实流程</h4><ul>'
-      + '<li>识别货代主体与账单结构（东立信《费用确认书》、传美《费用确认通知书》、ARP 提柜账单各有版式）</li>'
-      + '<li>按柜归集 → 与 tbl_contract / 历史均价逐项比对</li>'
-      + '<li>套 R1–R8 规则 → 输出 合理 / 存疑 / 需说明 + 命中规则</li>'
-      + '<li>人工复核 → 生成可导出的审核报告，并把结论回写 tbl_fee</li>'
-      + '</ul>');
+
     $('#au-export').onclick = () => downloadCsv('海运头程_差异记录表.csv',
       ['序号', '提单号', '货代', '异常项目', '金额', '币种', '规则', '规则名称', '判定', '说明', '来源'],
       D.issues.map((i) => [i.序号, i.提单号, i.货代主体, i.异常项目, i.金额, i.币种, i.规则编号, i.规则名称, i.判定, i.说明, i.数据来源]));
+  }
+
+  async function changeThreshold(key, value) {
+    if (online) {
+      try {
+        await online.write('threshold', 'PUT', JSON.stringify({key, value}));
+        online.thresholds[key] = value;
+      } catch (err) { online.error(err); value = online.thresholds[key]; }
+    }
+    state.thresholds[key] = value;
+    render({ keepScroll: true });
   }
 
   function thField(label, key, unit) {
@@ -1956,11 +1969,9 @@
 
     const html = ''
       + '<div class="page-head"><div><h1>在途柜子监控</h1>'
-      + '<p>以「柜」为单位跟踪生命周期。' + (PD.length
-        ? '东立信给了 ' + PD.length + ' 柜「未出账 / 在途 / 待装柜」清单（' + (PS.loaded) + ' 柜已装柜、'
-          + (PS.notLoaded) + ' 柜待装柜），只有海运费是报价、其他费用尚未出账；'
-        : '当前只有 ') + S.length + ' 票历史柜无船司节点，状态由账单与付款倒推，标「推算」而不冒充实时。</p></div>'
-      + '<button class="btn btn-ghost btn-sm" id="tr-gloss">状态怎么来的</button></div>'
+      + '</div>'
+
+      + '<button class="btn btn-ghost btn-sm" id="tr-gloss">状态口径</button></div>'
 
       + '<div class="grid g4" style="margin-bottom:14px">'
       + kpiCard({ label: '在办柜子', value: rows.length, unit: '柜', accent: true,
@@ -2088,7 +2099,7 @@
       + '</tbody></table></div>'
       + '<div class="note warn" style="margin-top:11px"><div><b>预测不等于报价。</b>东立信清单里的柜用「同货代同港区历史中位数」估其他三段，'
       + '海运费取清单原值；其余柜的三档来自同目的港全部历史柜的实际费用区间。两者都不含当次特殊附加（查验、滞箱、异提）。'
-      + '休斯顿待订舱那一柜尚未定价，按三家报价区间代入，中档取阳明 8,925。</div></div>'
+      + '</div></div>'
       + '</div></div>'
 
       + '<div class="grid g2">'
@@ -2127,16 +2138,9 @@
         r.est['国内段费用'], r.est['海外段费用'], r.est['卡派费用'], r.estOther, r.estTotal, r.estLo, r.estHi,
         r.basis, r.basisN, (r.basisRefs || []).join('、'), (r.flags || []).join('；'),
         (D.pendingMeta || {}).source]));
-    $('#tr-gloss').onclick = () => openModal('状态是怎么推出来的', ''
-      + '<p>设计文档定义 6 个状态。但数据里没有船司节点，所以这里的实现方式是「<b>有节点的用节点，没节点的用账单与付款倒推</b>」，并标注依据。</p>'
-      + '<h4>有 ETD/ETA（东立信清单 ' + pendRows.length + ' 柜 + 未订舱 1 柜）</h4><ul>'
-      + '<li>未订舱 → <b>S1 代采购</b></li><li>已订舱未开航 → <b>S2 已采购</b></li>'
-      + '<li>已开航未到港 → <b>S3 在途</b></li><li>已过 ETA → <b>S4 已到港待出账</b>（不写「已提柜」，因为没有提柜回执）</li></ul>'
-      + '<h4>44 票历史柜</h4><ul>'
-      + '<li>付款类别为待付款/待确认 → <b>S6 待付款</b></li>'
-      + '<li>已付款 → 归档为「已结清」，不进看板主线</li>'
-      + '<li>S5 待出账在历史数据里没有落点（这些柜都已出账），所以列为空列</li></ul>'
-      + '<p>空列不是没做，而是<b>这批数据里确实没有处于该状态的柜子</b>。硬造几张卡片填满看板，反而会骗自己。</p>');
+    $('#tr-gloss').onclick = () => openModal('状态口径',
+      '<p>在途状态依据 ETD 和 ETA 计算。缺少船期节点时，按账单和付款记录推算。</p>');
+
   }
 
   /* 未出账清单的状态色 */
@@ -2479,7 +2483,7 @@
        ARP另付 是账单外成本，单独一列，只有 2 柜有，其余 12 柜的 ARP 已在卡派段内，不重复计。 */
     const flatCols = [['国内段费用', '国内段'], ['海运费', '海运费'], ['海外段费用', '海外段'], ['卡派费用', '卡派']];
     const ocIdx = flatCols.findIndex((c) => c[0] === '海运费');
-    /* 整票一口价（达派思退运票 USD 7,900）不单开一列：那票四段全是「—」，
+    /* 整票一口价不单开一列：那票四段全是「—」，
        列宽 80px 只服务一行，改成在合计那行的口径里注明，宽度留给金额列。 */
     const flatOne = sum(fcl, (s) => (isNum(s.seg['整票一口价']) ? s.seg['整票一口价'] : 0));
 
@@ -2573,12 +2577,12 @@
 
     const html = ''
       + '<div class="page-head"><div><h1>海运监控中心</h1>'
-      + '<p>只统计海运费这一项（O/F 及随海运计收的附加费），不把清关、税金、卡派混进来，否则单价趋势会被目的港杂费带跑。</p></div></div>'
+      + '</div></div>'
 
       + '<div class="grid g4" style="margin-bottom:14px">'
       + kpiCard({ label: '平均海运费（已出账）', value: usd(avgOcean), unit: '/柜', accent: true,
         sub: '整柜 ' + withOcean.length + ' 票有海运费明细' })
-      + kpiCard({ label: '单柜平均总成本', value: usd(avgTotal), sub: '整柜 ' + fcl.length + ' 票（含加拿大 1 票）' })
+      + kpiCard({ label: '单柜平均总成本', value: usd(avgTotal), sub: '整柜 ' + fcl.length + ' 票' })
       + kpiCard({ label: '单 CBM 平均成本', value: usd(avgCbm), unit: '/CBM', sub: '仅 ' + withCbm.length + ' 票有体积数据' })
       + kpiCard({ label: '海运费占成本', value: pc(oceanShare, 1), sub: '全量展示USD 中 O/F 占比' })
       + '</div>'
@@ -2640,14 +2644,8 @@
       + '</tbody><tfoot>' + tFoot + '</tfoot></table></div>'
       + '<div class="card-b" style="padding-top:0">'
       + '<div class="note"><div><b>合计 = 货代账单四段（国内段＋海运费＋海外段＋卡派）＋ ARP另付＋整票一口价。</b>'
-      + 'ARP另付只有 <b>W226834909（650.00）</b> 与 <b>022G533562（690.00）</b> 两柜——这两柜的提柜费本来就不在货代账单里；'
-      + '其余 12 柜的 ARP 已含在货代「派送/清关」内，不重复加。'
-      + '达派思那票（DPSECO260126009）账单只给一个总价，四段全空、合计就是 7,900，所以表尾单独注明，不是漏列。'
-      + '带 <span class="sub2">≈</span> 的是<b>预估</b>：在途柜只有海运费是报价，其他三段按东立信同港区历史中位数推，出账后按实收替换。'
-      + '散货 5 票没有柜号，不在本表（在下面「散货计价」里按票看）；表宽超出时左右滑，柜号列固定不动。</div></div>'
-      + '<div class="note warn" style="margin-top:6px"><div>'
-      + '这张表是<b>成本口径</b>，不是应付账款：达派思 1 票（DPSECO260126009，USD 7,900 一口价）没有开航月汇率，按原币美元直接列、不折算也不补 0；'
-      + '在途 ' + pRows.length + ' 柜一分钱还没出账，别拿去当已发生成本对账。</div></div>'
+      + '已计入货代账单的 ARP 费用不重复计算。≈ 表示在途预估费用，未计入已出账金额。</div></div>'
+
       + '</div></div>'
 
       + '<div class="grid g2" style="margin-bottom:14px">'
@@ -2713,14 +2711,8 @@
       }).join('') : emptyRow(5))
       + '</tbody></table></div>'
       + '<div class="card-b" style="padding-top:0"><div class="note warn"><div>'
-      + '<b>2026-11-26 起这张表分两种数，别再混着读：</b>'
-      + '标了「货代价率」的那几票，分母是货代确认书上的<b>计费重</b>、单价是货代写的<b>费率</b>，'
-      + '这才是报价口径（`CM26E0044`：合德快线私人卡派 9.8 元/KG × 2,622 KG，加报关费 100 后全票 9.84）；'
-      + '其余票只有总额，只能把总价摊到<b>报关毛重</b>上，前面加「约」、且分不清运费与报关，<b>不是计费单价</b>。'
-      + '既没计费重也没毛重的记「不可算」，不补 0、不估算。</div></div>'
-      + '<div class="note" style="margin-top:6px"><div>为什么不能拿毛重反推：`DY003117` 账单 ¥30,356、报关毛重 2,120.9KG，'
-      + '按毛重是 ¥14.31/KG；但货代按计费重 3,590KG 计，摊下来只有 ¥8.46/KG——<b>同一票相差约 69%</b>。'
-      + '剩下 4 票要把单价做准，仍需索取计费重（CBM 或 KG）与费率、拼箱分拨清单，已列入待补凭证。</div></div></div>'
+      + '货代价率使用账单计费重。仅有报关毛重时按总价 ÷ 毛重估算；缺少重量时不计算。</div></div></div>'
+
       + '</div></div>';
 
     $('#view').innerHTML = html;
@@ -2854,9 +2846,8 @@
 
     const html = ''
       + '<div class="page-head"><div><h1>待付款中心</h1>'
-      + '<p>应付与已付均按原币记录，折RMB 仅用于汇总。付款状态来自货代系统表与人工确认，<b>尚无银行流水核销</b>。'
-      + '2026-11-26 按用户口述更正一次：东立信 <b>9.30 账期 5 笔</b>与 <b>10.31 账期 3 笔未付</b>，'
-      + '7.31 五笔与达派思全部已付；只翻状态、未推断付款日期、未改金额。</p></div>'
+      + '</div>'
+
       + '<button class="btn btn-primary btn-sm" id="pm-export">导出付款清单</button></div>'
 
       + '<div class="grid g4" style="margin-bottom:14px">'
@@ -2957,7 +2948,7 @@
 
     const html = ''
       + '<div class="page-head"><div><h1>基础配置</h1>'
-      + '<p>货代主体、合同价目、月度汇率、异常阈值。阈值改动会即时重算规则命中数——它不是摆设，是会改变审核结论的。</p></div></div>'
+      + '</div></div>'
 
       + '<div class="grid g4" style="margin-bottom:14px">'
       + bySup.map((x) => '<div class="card kpi"><div class="k-label"><span class="chip" style="background:' + SUP_COLOR[x.sp] + '14;color:' + SUP_COLOR[x.sp] + '">' + x.sp + '</span></div>'
@@ -3002,7 +2993,7 @@
       + '<tr><td>货代对账单原件</td><td>费用明细主数据</td><td><span class="chip c-ok">一手</span></td></tr>'
       + '<tr><td>ARP 月度提柜账单</td><td>卡派审核基准</td><td><span class="chip c-ok">一手</span></td></tr>'
       + '<tr><td>东立信报价单</td><td>合同价精确比对</td><td><span class="chip c-ok">最高</span></td></tr>'
-      + '<tr><td>货代系统表（衣架.xlsx）</td><td>付款状态 / 应付总额</td><td><span class="chip c-warn">二手</span></td></tr>'
+      + '<tr><td>货代系统表</td><td>付款状态 / 应付总额</td><td><span class="chip c-warn">二手</span></td></tr>'
       + '<tr><td>汇总总表 v8</td><td>交叉校验底表</td><td><span class="chip c-warn">参考</span></td></tr>'
       + '<tr><td>月度汇率（我查网转引）</td><td>仅展示层折算</td><td><span class="chip c-warn">非一手</span></td></tr>'
       + '<tr><td>银行付款流水</td><td>核销凭证</td><td><span class="chip c-bad">尚缺</span></td></tr>'
@@ -3011,12 +3002,7 @@
       + '本平台没有把「系统表应付」当成「已付款」，也没有把「转引汇率」当成官方牌价。</div></div></div>'
       + '</div></div>'
 
-      + '<div class="card" style="margin-top:14px"><div class="card-h"><h3>平台边界</h3><span class="sub">读一遍再判断要不要上线</span></div>'
-      + '<div class="card-b"><div class="grid g3" style="gap:12px">'
-      + boundary('现在能做的', ['44 票费用台账与费用段拆分', '卡派标准价逐柜对照', '差异记录与规则命中', '月度趋势与单价对比', '待付款与账龄'], '#067647')
-      + boundary('依赖人工的', ['ETD/ETA 手工登记（仅 3 柜）', '付款状态人工确认', '对账单上传后仍需人工复核', '异常阈值需业务校准'], '#b54708')
-      + boundary('目前做不到', ['船司实时柜动态', '在线解析对账单 xlsx', '银行流水自动核销', '多用户登录与权限分级'], '#b42318')
-      + '</div></div></div>';
+      ;
 
     $('#view').innerHTML = html;
     ['r1', 'r8', 'r2'].forEach((k) => {
@@ -3026,7 +3012,7 @@
         state.thresholds[k] = Number(e.target.value) || 0;
         if (lab) lab.textContent = state.thresholds[k] + '%';
       };
-      inp.onchange = () => render();
+      inp.onchange = (e) => changeThreshold(k, e.target.valueAsNumber);
     });
 
     mkChart($('#c-fx'), {
@@ -3049,70 +3035,12 @@
       + '<input type="range" id="th-' + key + '" min="' + min + '" max="' + max + '" value="' + state.thresholds[key] + '" style="width:100%;accent-color:#1d4ed8">'
       + '<div class="sub2" style="margin-top:3px">' + desc + '</div></div>';
   }
-  function boundary(title, items, color) {
-    return '<div style="border:1px solid var(--line);border-radius:10px;padding:12px 13px">'
-      + '<div style="font-size:12px;font-weight:600;color:' + color + ';margin-bottom:7px">' + title + '</div>'
-      + '<ul style="margin:0;padding-left:16px;font-size:12px;color:#344054;line-height:1.85">'
-      + items.map((i) => '<li>' + i + '</li>').join('') + '</ul></div>';
-  }
-
-  /* ================================================================== 口径说明 */
   function openGlossary() {
-    openModal('口径说明 · 这份数据该怎么读', ''
-      + '<h4>1. 金额：只读，不折算回写</h4>'
-      + '<p>整理阶段对任何费用都没有改金额、改币种。人民币还是人民币，美元还是美元。费用明细 '
-      + sum(S, (s) => s.fees.length) + ' 行里，'
-      + '`原币金额` 是唯一真实的数；`展示USD` 是 <code>原币 ÷ 账单月汇率</code> 的派生列，只用于横向比较，'
-      + '不参与付款、不覆盖原币。44 票逐票做了守恒校验：分摊合计与原账单差额为 0。</p>'
-
-      + '<h4>2. 费用段：美元＝海外段，人民币＝国内段</h4>'
-      + '<p>海运费（O/F，含随海运计收的附加费）与卡派（清关/提柜/派送/车架/卡车/卡派）先按名目拎出来，'
-      + '其余<b>按币种判段</b>：美元一律进<b>海外段</b>（税金/AMS/查验/滞箱/drop），人民币一律进<b>国内段</b>（拖车/港杂/报关）。'
-      + '这样同一笔钱不会因为换了货代就被归到另一个段。</p>'
-      + '<p><b>待时费按发生的口岸判段</b>：美元待时费是目的港卡车等柜/等车的时间费，进<b>卡派</b>；'
-      + '人民币待时费是起运港国内卡车待时，进<b>国内段</b>。它不是提柜费，只是「等的时间」，所以卡派段写成'
-      + '「清关/提柜/派送，含车架与目的港待时」，不把待时并进提柜名目。</p>'
-      + '<p><b>名目直接写「卡派」的，不按币种走。</b>散货 <code>CM26E0044</code> 的「合德快线私人卡派 9.8 元/KG × 2622 KG」'
-      + '是目的港私人地址派送，但用人民币计价——币种只是记账口径，不改变费用发生的环节，所以它进卡派段，'
-      + '也是卡派段里唯一一行人民币。<code>EGLV149508582849</code> 的「运输费 $1050」同理：名目看不出环节，'
-      + '备注写着「码头清洁100＋提送750＋车架200」，段判据会再看一眼备注里的卡派关键词。</p>'
-      + '<p><b>港币是这个系统里的第三个币种。</b><code>022G533562</code>（香港起运）的人民币确认书里夹了 9 行港币，'
-      + '合计 HKD 5,683。这些行<b>保留港币原值</b>，只把 0.88 的折算率记在行上——'
-      + '该单自己的「合计:RMB 12,256.24」就是 7,255.20 ＋ 5,683×0.88 得来的，0.88 是货代用的率，不是我们另找的汇率。</p>'
-      + '<p>账单只给总价、完全没有分项的整票，单列<b>整票一口价</b>，不硬塞进四段——硬塞就是伪造分类，'
-      + '四段占比只解释已分类部分。费用明细优先按《费用确认书》<b>逐行还原</b>，'
-      + '金额下方小字「@单价 × 数量」就是确认书原始行，账单没给单价就不显示。</p>'
-
-      + '<h4>3. 一口价三票</h4>'
-      + '<p>SW25E011689 / SW25E011690 / SW25E015024 原账单只有人民币一口价（合计 ¥185,118.42），明细是按常用价补全的：'
-      + '税 $2670、派送 $2207、港杂 ¥3160、海运取系统值，差额归「一口价余项」。这三票的费用行标了 <code>分摊</code>，'
-      + '折RMB 与原一口价完全对上（差额 0），分摊出来的美元不另外付款。'
-      + '「一口价余项」不是费用单科目——三票的《费用确认书》只有「代理运费」一行，没有逐项可拆，'
-      + '所以不再沿用「其他项」这种替代科目名，改在说明里写清它是差额归集。</p>'
-
-      + '<h4>4. 展示 USD 会缺值</h4>'
-      + '<p>达派思 4 票缺确认开航日，账单日期不是开航日，所以不折算、不进月度趋势，只保留原币。'
-      + '趋势图里没有它们，不是漏了，是<b>明确不推算</b>。</p>'
-
-      + '<h4>5. 判定只有三档，没有「不合理」</h4>'
-      + '<p>' + D.issues.length + ' 条差异里：存疑 ' + D.issues.filter((i) => i.判定 === '存疑').length
-      + '（等货代说明）、提示 ' + D.issues.filter((i) => i.判定 === '提示').length
-      + '（只列示）、已关闭 ' + D.issues.filter((i) => i.判定 === '已关闭').length + '（已按最新账单冲正或已补齐凭证）。'
-      + '没有一条判「不合理」——缺查验发票、缺休斯顿专属报价，证据不足以认定多收。</p>'
-
-      + '<h4>6. 在途与预测</h4>'
-      + '<p>只有 3 柜有手工登记的 ETD/ETA，其中 ETA 是航程推算值。预测用同目的港同柜型历史区间的'
-      + '最低/均值/最高给出三档，属于「参照历史」，不是报价，也不含查验滞箱这类偶发费用。</p>'
-
-      + '<h4>7. 付款</h4>'
-      + '<p>付款状态来自货代系统表与人工确认，<b>没有银行流水</b>。所以「已付」是账面上的已付，不是核销完成。</p>'
-      + '<p>2026-11-26 按用户口述更正过一次（「原资料/东立信/2026.7.31/ 这五票均已付款；2026.9.30 2/ 里的 5 票未付款；'
-      + '达派思的所有柜子均已付款」）：东立信 ' + S.filter((s) => s.supplier === '东立信' && s.payStatus === '已付').length + ' 票已付、'
-      + S.filter((s) => s.supplier === '东立信' && s.payStatus !== '已付').length + ' 票未付（9.30 账期 5 票 + 10.31 账期 3 票）；'
-      + '达派思 4 票一并转已付。'
-      + '<b>只翻了状态</b>，没有据此推断付款日期、没有动一分钱金额。东立信到期日另按'
-      + '「到港日账期月结 60 天」整体重算（到港次月 1 日出账、出账后 60 天付清，即到港月＋2 的月末），'
-      + '取代旧的「入仓日次月 1 日起 60 天」口径。</p>');
+    openModal('口径说明',
+      '<h4>金额</h4><p>原币金额只读。展示 USD 按账单月汇率折算，缺少汇率时不计入折算合计。</p>' +
+      '<h4>费用</h4><p>整票一口价单独列示。货代账单已含的提柜费不重复计入成本。</p>' +
+      '<h4>在途</h4><p>在途预估费用不计入已出账金额。</p>' +
+      '<h4>付款</h4><p>付款状态按导入数据列示，未核对银行流水。</p>');
   }
 
   function openModal(title, html) {
@@ -3135,7 +3063,7 @@
     const item = NAV.filter((x) => x.id === state.route)[0] || NAV[0];
     if (state.route === 'pack') {
       /* 面包屑「历史费用中心」可点：退回列表并定位到本票那一行 */
-      $('#crumbMain').innerHTML = '<a href="javascript:void(0)" id="crumb-back" '
+      $('#crumbMain').innerHTML = '<a role="button" tabindex="0" id="crumb-back" '
         + 'style="color:#1d4ed8;text-decoration:none" title="回到列表并定位到本票">历史费用中心</a>'
         + '<span class="sep">/</span><span>资料包</span>';
       const cb = $('#crumb-back');
@@ -3147,6 +3075,10 @@
     document.querySelectorAll('.nav-item').forEach((n) => n.classList.toggle('active', n.dataset.route === state.route
       || (state.route === 'pack' && n.dataset.route === 'expenses')));
     if (!(opts && opts.keepScroll)) window.scrollTo(0, 0);
+    if (online && !online.dataset) {
+      $('#view').innerHTML = '<div class="card"><div class="empty">未导入航运数据</div></div>';
+      return;
+    }
     const map = { overview: viewOverview, expenses: viewExpenses, audit: viewAudit, transit: viewTransit, ocean: viewOcean, payment: viewPayment, settings: viewSettings };
     if (state.route === 'pack') { viewPack(state.packId); return; }
     (map[state.route] || viewOverview)();
@@ -3226,7 +3158,7 @@
     const v = $('#footVer');
     const t = $('#footStat');
     if (v) v.textContent = '数据版本 ' + (D.today || '—');
-    if (t) {
+    if (t && (!online || online.dataset)) {
       const rows = sum(D.shipments, (s) => (s.fees ? s.fees.length : 0));
       t.textContent = D.shipments.length + ' 票 · ' + rows + ' 费用行 · '
         + ((D.pendingStat && D.pendingStat.n) || 0) + ' 柜未出账';

@@ -1,0 +1,19 @@
+[Unit]
+Description=Sync pangu-shipping main source from GitHub
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=shipping-git
+Group=shipping-git
+WorkingDirectory=/srv/pangu-shipping/releases
+ExecStart=/usr/local/libexec/pangu-shipping/sync-main
+UMask=0077
+TimeoutStartSec=180
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/srv/pangu-shipping/releases

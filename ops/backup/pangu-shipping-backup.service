@@ -1,0 +1,12 @@
+[Unit]
+Description=Snapshot shipping files and PostgreSQL when available
+After=postgresql.service
+Wants=postgresql.service
+OnSuccess=pangu-backup@shipping.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/pangu-backup/snapshot shipping
+PrivateTmp=yes
+UMask=0077
+TimeoutStartSec=30min

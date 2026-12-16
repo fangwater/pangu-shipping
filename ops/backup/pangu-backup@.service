@@ -1,0 +1,16 @@
+[Unit]
+Description=Verify %i backup on Google Drive
+Wants=network-online.target
+After=network-online.target
+ConditionPathIsDirectory=/var/backups/pangu-%i/latest
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/pangu-backup/upload %i
+UMask=0077
+TimeoutStartSec=1h
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/var/backups/pangu-%i /etc/pangu-backup /run/lock
+Environment=XDG_CACHE_HOME=/tmp/cache

@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+app=${1:?project required}
+case "$app" in
+    purchase|shipping) ;;
+    *) exit 2 ;;
+esac
+root=/var/backups/pangu-$app
+data=/var/lib/pangu-$app
+db=pangu_$app
+cd /tmp
+install -d -m 0700 "$root/snapshots"
+exec 8>"$root/.snapshot.lock"
+flock -w 60 8
+exists=$(runuser -u postgres -- psql -XAt -v ON_ERROR_STOP=1 -d postgres -c "select count(*) from pg_database where datname='$db'")
+if [[ $app == purchase ]]; then
+    [[ $exists == 1 && -f "$data/pdc-data.js" && -d "$data/documents" && -d "$data/uploads" ]] || { echo "Purchase database or data files unavailable" >&2; exit 1; }
+elif [[ $exists == 0 && ! -d "$data" ]]; then
+    [[ ! -e "$root/latest" ]] || { echo "Shipping data source missing" >&2; exit 1; }
+    echo "Waiting for shipping database or data directory"
+    exit 0
+fi
+prev=$root/latest
+stage=$(mktemp -d "$root/.build.XXXXXXXX")
+trap 'find "$stage" -depth -delete' EXIT
+snap=$stage/snapshot
+mkdir "$snap"
+copy_tree() {
+    local src=$1 sub=$2
+    local -a opt=()
+    if [[ -d "$prev/$sub" ]]; then opt+=(--link-dest="$prev/$sub"); fi
+    mkdir -p "$snap/$sub"
+    rsync -rt --checksum --no-links --exclude='.partial-*' --exclude='.git/' --exclude='.env' --exclude='.env.*' --exclude='secrets/' --exclude='*.pem' --exclude='*.key' "${opt[@]}" "$src/" "$snap/$sub/"
+}
+if [[ $exists == 1 ]]; then
+    mkdir "$snap/database"
+    dump=database/$db.dump
+    role=postgres
+    if [[ $app == purchase ]]; then role=pangu-purchase; fi
+    runuser -u "$role" -- pg_dump -Fc -d "$db" > "$snap/$dump"
+    pg_restore --list "$snap/$dump" >/dev/null
+    # Ignore the dump timestamp and random psql restriction keys.
+    logical_digest() {
+        pg_restore -f - "$1" | sed -E '/^\\(un)?restrict [[:alnum:]]+$/d' | sha256sum
+    }
+    fingerprint=$(logical_digest "$snap/$dump")
+    if [[ -f "$prev/$dump" ]] && old=$(logical_digest "$prev/$dump") && [[ "$old" == "$fingerprint" ]]; then
+        ln -f "$prev/$dump" "$snap/$dump"
+    fi
+elif [[ -d "$prev/database" ]]; then
+    echo "Expected database $db is missing" >&2; exit 1
+fi
+if [[ $app == purchase ]]; then
+    copy_tree "$data/documents" documents
+    copy_tree "$data/uploads" uploads
+    mkdir "$snap/dataset"
+    cp --no-dereference "$data/pdc-data.js" "$snap/dataset/"
+    test ! -L "$snap/dataset/pdc-data.js"
+    if [[ -f "$prev/dataset/pdc-data.js" ]] && cmp -s "$prev/dataset/pdc-data.js" "$snap/dataset/pdc-data.js"; then
+        ln -f "$prev/dataset/pdc-data.js" "$snap/dataset/pdc-data.js"
+    fi
+elif [[ -d "$data" ]]; then
+    copy_tree "$data" files
+elif [[ -d "$prev/files" ]]; then
+    echo "Expected shipping files directory is missing" >&2; exit 1
+fi
+(cd "$snap"; find . -type f ! -path './SHA256SUMS' -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+if [[ ! -s "$snap/SHA256SUMS" ]]; then
+    [[ ! -e "$prev" ]] || exit 1
+    echo "Waiting for first shipping file"
+    exit 0
+fi
+if [[ -f "$prev/SHA256SUMS" ]] && cmp -s "$snap/SHA256SUMS" "$prev/SHA256SUMS" && (cd "$prev"; sha256sum --quiet -c SHA256SUMS); then
+    echo "$app snapshot unchanged: $(readlink "$prev")"
+else
+    stamp=$(date -u +%Y%m%dT%H%M%S.%NZ)
+    mv -T "$snap" "$root/snapshots/$stamp"
+    ln -s "snapshots/$stamp" "$stage/latest"
+    mv -Tf "$stage/latest" "$prev"
+    echo "$app snapshot ready: $stamp"
+fi
+date -u +%FT%TZ > "$root/local-checked"

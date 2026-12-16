@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+case "${1:-}" in
+    purchase) name=采购价格数据中心 ;;
+    shipping) name=航运项目 ;;
+    *) exit 2 ;;
+esac
+root=/var/backups/pangu-$1
+[[ -d "$root/latest" ]] || { echo "No $1 snapshot to upload yet"; exit 0; }
+cfg=/etc/pangu-backup/rclone.conf
+grep -q "^token = .*refresh_token" "$cfg" || { echo "Google Drive authorization missing. Local snapshot retained." >&2; exit 1; }
+exec 9>/run/lock/pangu-drive.lock
+flock -w 1500 9
+src=$(readlink -f "$root/latest")
+cd "$src"
+sha256sum --quiet -c SHA256SUMS
+dst="gdrive:$name/us_dev"
+stamp=$(date -u +%Y%m%dT%H%M%S.%NZ)
+history="$dst/versions/$stamp"
+rc=(/usr/bin/rclone --config "$cfg" --checksum --retries 3 --low-level-retries 6 --drive-stop-on-upload-limit --log-level ERROR)
+"${rc[@]}" copy "$src" "$dst/current" --create-empty-src-dirs --exclude '/SHA256SUMS' --backup-dir "$history"
+"${rc[@]}" copyto "$src/SHA256SUMS" "$dst/current/SHA256SUMS" --backup-dir "$history"
+"${rc[@]}" check "$src" "$dst/current" --one-way
+printf '%s %s\n' "$(date -u +%FT%TZ)" "$(basename "$src")" > "$root/drive-verified"
+echo "$1 Drive backup verified: $(basename "$src")"

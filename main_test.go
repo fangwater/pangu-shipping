@@ -69,6 +69,7 @@ func TestPostgres(t *testing.T) {
 			}
 		}
 		if version >= 0 {
+			r.Header.Set("X-Pangu-Role", "admin")
 			r.Header.Set("X-Shipping-User", "tester")
 			r.Header.Set("X-Shipping-Request", "1")
 			r.Header.Set("X-Shipping-Version", strconv.Itoa(version))
@@ -217,5 +218,34 @@ func TestAuth(t *testing.T) {
 	jwt := token(p, 1000)
 	if !verifyClient(jwt, k, 1000) || verifyClient(jwt, other, 1000) || verifyClient(jwt, k, 1120) || verifyClient(jwt, k, 500) || verifyClient(jwt+"A", k, 1000) {
 		t.Fatal("JWT constraints")
+	}
+}
+
+func TestAccountAccess(t *testing.T) {
+	routes := (&server{admins: []string{"owner"}}).routes()
+	for _, tc := range []struct {
+		user, role, method, path string
+		want                     int
+	}{
+		{"", "read", "GET", "/", 403},
+		{"employee", "", "GET", "/", 403},
+		{"employee", "admin", "GET", "/", 403},
+		{"employee", "read", "GET", "/", 200},
+		{"owner", "admin", "GET", "/", 200},
+		{"employee", "read", "GET", "/api/v1/files", 401},
+		{"employee", "write", "GET", "/", 200},
+		{"employee", "read", "PUT", "/api/threshold", 403},
+		{"employee", "read", "POST", "/api/files", 403},
+		{"employee", "read", "DELETE", "/api/review", 403},
+	} {
+		r := httptest.NewRequest(tc.method, tc.path, nil)
+		r.Header.Set("X-Shipping-User", tc.user)
+		r.Header.Set("X-Pangu-Role", tc.role)
+		r.Header.Set("X-Shipping-Request", "1")
+		w := httptest.NewRecorder()
+		routes.ServeHTTP(w, r)
+		if w.Code != tc.want {
+			t.Errorf("%+v got %d", tc, w.Code)
+		}
 	}
 }

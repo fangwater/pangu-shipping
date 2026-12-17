@@ -5,6 +5,7 @@
   'use strict';
 
   const online = window.shipping;
+  const canWrite = online.canWrite === true;
   const D = online.dataset || { today: '', shipments: [], issues: [], tracking: [], payments: [] };
   const S = D.shipments;
   const TODAY = new Date(D.today + 'T00:00:00');
@@ -903,8 +904,8 @@
     const act = rv
       ? '<span class="pk-rvtag" title="' + esc(rv.at) + (rv.note ? '　备注：' + esc(rv.note) : '') + '">✓ 已复核 '
         + esc(rv.at.slice(5)) + '</span>'
-        + '<button class="btn btn-ghost btn-sm" data-rv="undo">撤销</button>'
-      : (pending ? '<button class="btn btn-primary btn-sm" data-rv="do">确认复核</button>' : '');
+        + (canWrite ? '<button class="btn btn-ghost btn-sm" data-rv="undo">撤销</button>' : '')
+      : (pending && canWrite ? '<button class="btn btn-primary btn-sm" data-rv="do">确认复核</button>' : '');
 
     if (!rows.length && !rv) return '';
     const cls = { bad: '#b42318', warn: '#b54708', info: '#1d4ed8', ok: '#0f766e' };
@@ -1048,7 +1049,7 @@
       + ' · 提单 ' + esc(s.bl)
       + ' · ' + esc(s.podShort) + (s.order ? ' · 托单 ' + esc(s.order) : '') + '</p></div>'
       + '<div class="actions"><button class="btn btn-ghost btn-sm" id="pk-drawer">费用抽屉</button>'
-      + '<button class="btn btn-primary btn-sm" id="pk-upload">上传资料</button></div></div>'
+      + (canWrite ? '<button class="btn btn-primary btn-sm" id="pk-upload">上传资料</button>' : '') + '</div></div>'
       + '<div class="tabs pk-tabs">' + tabDef.map(([k, label, n]) => '<button class="' + (tab === k ? 'on' : '') + '" data-tab="' + k + '">'
         + label + (n ? ' <span class="tnum" style="opacity:.6">' + n + '</span>' : '') + '</button>').join('') + '</div>'
       + '</div>'
@@ -1080,11 +1081,12 @@
       + '<div class="card-b"><div class="slots">' + slotHtml + '</div>'
       + '<div class="sub2" style="margin-top:10px">勾选状态来自档案扫描结果；「采购合同」为跨模块槽位，不在本页上传。</div></div></div>'
 
-      + '<div class="card"><div class="card-h"><h3>上传资料</h3>'
+      + (canWrite ? '<div class="card"><div class="card-h"><h3>上传资料</h3>'
       + '<span class="sub">PDF / JPG / PNG / OFD，≤ 50MB，文件名需含本票柜号或提单号</span></div>'
       + '<div class="card-b">'
       + '<div class="drop" id="pk-drop"><b>选择文件</b></div>'
       + '<input type="file" id="pk-file" multiple accept=".pdf,.jpg,.jpeg,.png,.ofd" style="display:none">'
+      : '<div class="card"><div class="card-h"><h3>附件</h3></div><div class="card-b">')
       + '<div id="pk-up-list">' + upListHtml(ups) + '</div>'
 
       + '</div></div></div>'
@@ -1154,7 +1156,7 @@
         + (u.id ? '<a class="up-n" href="api/files/' + u.id + '">' + esc(u.name) + '</a>' : '<span class="up-n">' + esc(u.name) + '</span>')
         + '<span class="sub2">' + bytes(u.size) + '</span>'
         + '<span class="sub2">' + esc(u.msg || '校验通过') + '</span>'
-        + '<button class="btn btn-ghost btn-sm" data-rm="' + esc(u.name) + '">移除</button></div>').join('')
+        + (canWrite ? '<button class="btn btn-ghost btn-sm" data-rm="' + esc(u.name) + '">移除</button>' : '') + '</div>').join('')
       + '</div>';
   }
 
@@ -1777,7 +1779,8 @@
     $('#view').innerHTML = html;
     ['r1', 'r8', 'r2'].forEach((k) => {
       const inp = $('#th-' + k);
-      if (inp) inp.onchange = (e) => changeThreshold(k, e.target.valueAsNumber);
+      if (inp && !canWrite) inp.disabled = true;
+      else if (inp) inp.onchange = (e) => changeThreshold(k, e.target.valueAsNumber);
     });
 
     $('#au-export').onclick = () => downloadCsv('海运头程_差异记录表.csv',

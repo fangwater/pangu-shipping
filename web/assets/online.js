@@ -24,6 +24,7 @@
     const state = await readResponse(await fetch('api/state', { cache: 'no-store' }));
     let pending = false;
     state.write = async (path, method, body) => {
+      if (state.canWrite !== true) throw new Error('无航运写入权限');
       if (pending) throw new Error('正在保存其他记录');
       pending = true;
       status.hidden = true;

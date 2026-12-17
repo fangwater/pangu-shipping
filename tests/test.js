@@ -40,7 +40,7 @@ function evalFile(file) {
 const dataset = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixture.json'), 'utf8'));
 w.fetch = async (url) => {
   if (url !== 'api/state') throw new Error('unexpected URL ' + url);
-  return { ok: true, json: async () => ({ dataset, version: 1, thresholds: {r1:15,r2:20,r8:0}, reviews: {}, uploads: {} }) };
+  return { ok: true, json: async () => ({ dataset, canWrite: true, version: 1, thresholds: {r1:15,r2:20,r8:0}, reviews: {}, uploads: {} }) };
 };
 const append = w.document.body.appendChild.bind(w.document.body);
 w.document.body.appendChild = (el) => {

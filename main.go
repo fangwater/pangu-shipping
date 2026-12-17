@@ -139,7 +139,10 @@ func (s *server) routes() http.Handler {
 			api.ServeHTTP(w, r)
 			return
 		}
-		if !slices.Contains(s.admins, r.Header.Get("X-Shipping-User")) {
+		user, role := r.Header.Get("X-Shipping-User"), r.Header.Get("X-Pangu-Role")
+		admin := role == "admin" && slices.Contains(s.admins, user)
+		writable := admin || role == "write"
+		if user == "" || (!writable && (role != "read" || (r.Method != "GET" && r.Method != "HEAD"))) {
 			http.Error(w, "无航运访问权限", 403)
 			return
 		}
@@ -158,7 +161,7 @@ func (s *server) routes() http.Handler {
 func (s *server) read(w http.ResponseWriter, r *http.Request) {
 	const query = `
  SELECT jsonb_build_object(
- 'version', st.version, 'dataset', d.payload, 'thresholds', st.thresholds,
+ 'canWrite', $1::boolean, 'version', st.version, 'dataset', d.payload, 'thresholds', st.thresholds,
  'reviews',COALESCE((SELECT jsonb_object_agg(bl,jsonb_build_object(
  'at',to_char(reviewed_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD HH24:MI'),'note',note,'actor',actor))
  FROM shipping_reviews),'{}'),
@@ -167,7 +170,7 @@ func (s *server) read(w http.ResponseWriter, r *http.Request) {
  FROM shipping_files WHERE removed_at IS NULL GROUP BY bl) u),'{}'))
  FROM shipping_state st LEFT JOIN shipping_imports d ON st.current_import=d.id`
 	var b []byte
-	if err := s.db.QueryRowContext(r.Context(), query).Scan(&b); err != nil {
+	if err := s.db.QueryRowContext(r.Context(), query, r.Header.Get("X-Pangu-Role") != "read").Scan(&b); err != nil {
 		failed(w, err)
 		return
 	}

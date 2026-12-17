@@ -49,7 +49,7 @@ python3 ops/snapshots.py status
 
 ## 服务
 
-线上入口为 [航运](https://198.84.104.201/shipping/)。管理页面由 Nginx 认证和 SHIPPING_ADMINS 白名单双重限制。站点使用内嵌静态资源，截面写入仅通过授权 REST 接口。页面从 `api/state` 读取数据，保留复核、阈值和附件管理。复核、附件索引和阈值保存在独立库 pangu_shipping，附件原件保存于 /var/lib/pangu-shipping/uploads。数据备份使用 VPS 的 pangu-shipping-backup.timer。
+线上入口为 [航运](https://198.84.104.201/shipping/)。浏览器权限由[账户中心](https://198.84.104.201/accounts/)分配，支持只读、读写，管理员还需通过 SHIPPING_ADMINS 校验。代理配置依赖站点的认证子请求和 Bearer 令牌映射。站点使用内嵌静态资源，截面写入仅通过授权 REST 接口。页面从 `api/state` 读取数据，保留复核、阈值和附件管理。复核、附件索引和阈值保存在独立库 pangu_shipping，附件原件保存于 /var/lib/pangu-shipping/uploads。数据备份使用 VPS 的 pangu-shipping-backup.timer。
 
 服务使用 Go 1.26 与 PostgreSQL。配置 DATABASE_URL、SHIPPING_ADMINS、SHIPPING_UPLOADS 和 SHIPPING_WORKBUDDY_PUBLIC_KEY（32 字节原始公钥的标准 Base64 编码）。默认仅监听 127.0.0.1:18131。Nginx 覆盖客户端身份请求头，业务 API 与管理站点分别处理鉴权。数据库用户仅需本库权限。生产配置文件保存在服务器，禁止提交。
 
